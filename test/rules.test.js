@@ -308,3 +308,25 @@ test('duration text is stable for the demo thresholds', () => {
   assert.equal(durationText(180), '3 h');
   assert.equal(durationText(300), '5 h');
 });
+test('a severe six-hour chilled-food excursion is DISCARD with critical evidence', () => {
+  const report = evaluate('discard-chilled-food');
+
+  assert.equal(report.verdict, VERDICT.DISCARD);
+  assert.equal(report.confidence, 100);
+  assert.equal(report.dataQuality.ok, true);
+  assert.equal(report.excursion.totalMinutes, 360);
+  assert.equal(report.excursion.highMinutes, 360);
+  assert.equal(report.excursion.peakC, 15);
+  assert.equal(report.excursion.highSegments.length, 1);
+  assert.equal(report.excursion.highSegments[0].start, '2026-12-08T06:00:00.000Z');
+  assert.equal(report.excursion.highSegments[0].end, '2026-12-08T12:00:00.000Z');
+  assert.equal(report.excursion.highSegments[0].minutes, 360);
+
+  const evidence = report.evidence.find((item) => item.type === 'excursion');
+  assert.ok(evidence);
+  assert.equal(evidence.severity, 'critical');
+  assert.ok(evidence.message.includes('15°C'));
+  assert.ok(report.rationale.includes('discard condition'));
+  assert.ok(report.rationale.includes('3 h discard threshold'));
+  assert.ok(report.recommendedNextStep.includes('Do not distribute'));
+});

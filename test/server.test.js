@@ -28,6 +28,14 @@ async function postEvaluation(base, body) {
   });
 }
 
+async function postCsv(base, body) {
+  return fetch(`${base}/api/evaluate-csv`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
 test('health, shipment index, and static assets expose no secrets and set security headers', async () => {
   await withServer({ geminiApiKey: '', geminiModel: 'gemini-test' }, async (base) => {
     const health = await fetch(`${base}/api/health`);
@@ -51,11 +59,11 @@ test('health, shipment index, and static assets expose no secrets and set securi
     assert.equal(shipmentBody.dataLabel, 'SIMULATED DEMO DATA');
     assert.deepEqual(
       shipmentBody.shipments.map((shipment) => shipment.id),
-      ['clean-vaccine', 'excursion-insulin', 'gap-chilled-food'],
+      ['clean-vaccine', 'excursion-insulin', 'gap-chilled-food', 'discard-chilled-food'],
     );
     assert.deepEqual(
       shipmentBody.shipments.map((shipment) => shipment.demoGoal),
-      ['KEEP', 'QUARANTINE', 'NEEDS REVIEW'],
+      ['KEEP', 'QUARANTINE', 'NEEDS REVIEW', 'DISCARD'],
     );
 
     const page = await fetch(`${base}/`);
@@ -87,11 +95,12 @@ test('health, shipment index, and static assets expose no secrets and set securi
   });
 });
 
-test('all three built-in shipments return their expected verdicts with template explanations', async () => {
+test('all four built-in shipments return their expected verdicts with template explanations', async () => {
   const expectations = [
     ['clean-vaccine', 'KEEP', 100],
     ['excursion-insulin', 'QUARANTINE', 100],
     ['gap-chilled-food', 'NEEDS REVIEW', 65],
+    ['discard-chilled-food', 'DISCARD', 100],
   ];
 
   await withServer({ geminiApiKey: '' }, async (base) => {
@@ -290,4 +299,124 @@ test('a failed Wellknown lookup is not cached, so a retry can recover', async ()
       assert.equal(calls, 2);
     },
   );
+});
+test('product profiles and downloadable sample CSVs are exposed', async () => {
+  await withServer({ geminiApiKey: '' }, async (base) => {
+    const profilesResponse = await fetch(`${base}/api/profiles`);
+    assert.equal(profilesResponse.status, 200);
+    const profilesBody = await profilesResponse.json();
+    assert.deepEqual(
+      profilesBody.profiles.map((profile) => profile.id),
+      ['vaccine-2-8', 'insulin-2-8', 'chilled-food-0-4'],
+    );
+    const vaccine = profilesBody.profiles.find((profile) => profile.id === 'vaccine-2-8');
+    assert.equal(vaccine.allowedMinC, 2);
+    assert.equal(vaccine.allowedMaxC, 8);
+
+    const sample = await fetch(`${base}/samples/clean-vaccine.csv`);
+    assert.equal(sample.status, 200);
+    assert.match(sample.headers.get('content-type'), /text\/csv/);
+    assert.match(sample.headers.get('content-disposition'), /attachment; filename="clean-vaccine.csv"/);
+    const csvText = await sample.text();
+    assert.ok(csvText.startsWith('timestamp,tempC'));
+    assert.equal(csvText.trim().split('\n').length, 50);
+
+    const method = await fetch(`${base}/api/profiles`, { method: 'POST' });
+    assert.equal(method.status, 405);
+    assert.equal(method.headers.get('allow'), 'GET');
+  });
+});
+
+test('CSV uploads are evaluated with the same rules and labelled as uploaded data', async () => {
+  await withServer({ geminiApiKey: '' }, async (base) => {
+    const expectations = [
+      ['clean-vaccine.csv', 'vaccine-2-8', 'KEEP', 100],
+      ['excursion-insulin.csv', 'insulin-2-8', 'QUARANTINE', 100],
+      ['gap-chilled-food.csv', 'chilled-food-0-4', 'NEEDS REVIEW', 65],
+    ];
+
+    for (const [file, profileId, verdict, confidence] of expectations) {
+      const csvText = await (await fetch(`${base}/samples/${file}`)).text();
+      const response = await postCsv(base, { profileId, csvText });
+      assert.equal(response.status, 200, `${file}: status`);
+      const body = await response.json();
+
+      assert.equal(body.verdict, verdict, `${file}: verdict`);
+      assert.equal(body.confidence, confidence, `${file}: confidence`);
+      assert.equal(body.dataMode, 'upload', `${file}: data mode`);
+      assert.equal(body.dataLabel, 'UPLOADED LOGGER DATA', `${file}: data label`);
+      assert.ok(body.shipment.id.startsWith('upload-'), `${file}: upload id`);
+      assert.ok(body.explanation.text.includes('uploaded logger data'), `${file}: explanation`);
+      assert.equal(body.explanation.source, 'template');
+      assert.doesNotMatch(body.explanation.text, /simulated demo data/i);
+    }
+
+    const excursionText = await (await fetch(`${base}/samples/excursion-insulin.csv`)).text();
+    const excursion = await (await postCsv(base, {
+      profileId: 'insulin-2-8',
+      csvText: excursionText,
+    })).json();
+    assert.equal(excursion.excursion.totalMinutes, 180);
+    assert.equal(excursion.excursion.peakC, 14);
+
+    const gap = await (await postCsv(base, {
+      profileId: 'chilled-food-0-4',
+      csvText: await (await fetch(`${base}/samples/gap-chilled-food.csv`)).text(),
+    })).json();
+    assert.equal(gap.dataQuality.gapMinutes, 300);
+    assert.notEqual(gap.verdict, 'KEEP');
+  });
+});
+
+test('malformed CSV input fails closed with a clear error and never a verdict', async () => {
+  await withServer({ geminiApiKey: '' }, async (base) => {
+    const cases = [
+      ['empty csv', { profileId: 'vaccine-2-8', csvText: '' }, 'BAD_CSV'],
+      ['missing header', { profileId: 'vaccine-2-8', csvText: 'a,b\n1,2' }, 'BAD_CSV'],
+      [
+        'naive timestamp',
+        { profileId: 'vaccine-2-8', csvText: 'timestamp,tempC\n2026-12-08T00:00:00,4.1' },
+        'BAD_CSV',
+      ],
+      [
+        'non-numeric temperature',
+        { profileId: 'vaccine-2-8', csvText: 'timestamp,tempC\n2026-12-08T00:00:00Z,hot' },
+        'BAD_CSV',
+      ],
+      [
+        'short row',
+        { profileId: 'vaccine-2-8', csvText: 'timestamp,tempC\n2026-12-08T00:00:00Z' },
+        'BAD_CSV',
+      ],
+      ['unknown profile', { profileId: 'not-a-profile', csvText: 'timestamp,tempC\n2026-12-08T00:00:00Z,4' }, 'UNKNOWN_PROFILE'],
+    ];
+
+    for (const [name, payload, expectedCode] of cases) {
+      const response = await postCsv(base, payload);
+      assert.equal(response.status, 400, `${name}: status`);
+      const body = await response.json();
+      assert.equal(body.error.code, expectedCode, `${name}: code`);
+      assert.equal('verdict' in body, false, `${name}: must not return a verdict`);
+    }
+
+    const badTimestamp = await postCsv(base, {
+      profileId: 'vaccine-2-8',
+      csvText: 'timestamp,tempC\n2026-12-08T00:00:00,4.1',
+    });
+    const badBody = await badTimestamp.json();
+    assert.equal(badBody.error.csvCode, 'CSV_TIMESTAMP');
+    assert.equal(badBody.error.row, 2);
+    assert.match(badBody.error.message, /ISO 8601/);
+
+    const oversized = await postCsv(base, {
+      profileId: 'vaccine-2-8',
+      csvText: `timestamp,tempC\n${'x'.repeat(250000)}`,
+    });
+    assert.equal(oversized.status, 413);
+    assert.equal((await oversized.json()).error.code, 'CSV_TOO_LARGE');
+
+    const getRoute = await fetch(`${base}/api/evaluate-csv`);
+    assert.equal(getRoute.status, 405);
+    assert.equal(getRoute.headers.get('allow'), 'POST');
+  });
 });

@@ -1,7 +1,6 @@
-(function () {
-  'use strict';
+import { keyEvidenceText, sortReportsBySeverity, summarizeReports } from './batch.js';
 
-  const VERDICT_CLASS = {
+const VERDICT_CLASS = {
     KEEP: 'v-keep',
     QUARANTINE: 'v-quarantine',
     DISCARD: 'v-discard',
@@ -14,14 +13,27 @@
     results: document.getElementById('results'),
     wellknownButton: document.getElementById('wellknown-button'),
     wellknownResults: document.getElementById('wellknown-results'),
+    csvForm: document.getElementById('csv-form'),
+    csvProfile: document.getElementById('csv-profile'),
+    csvFile: document.getElementById('csv-file'),
+    csvText: document.getElementById('csv-text'),
+    csvSubmit: document.getElementById('csv-submit'),
+    csvClear: document.getElementById('csv-clear'),
+    csvStatus: document.getElementById('csv-status'),
+    csvError: document.getElementById('csv-error'),
+    batchSection: document.getElementById('batch-section'),
+    batchSummary: document.getElementById('batch-summary'),
+    batchRows: document.getElementById('batch-rows'),
   };
 
   const state = {
     shipments: [],
+    uploads: new Map(),
     reports: new Map(),
     activeId: null,
     running: new Set(),
     batchRunning: false,
+    csvBusy: false,
   };
 
   const emptyStateMarkup = els.results.innerHTML;
@@ -109,13 +121,15 @@
   }
 
   function summaryFor(id) {
-    return state.shipments.find((shipment) => shipment.id === id) ?? null;
+    return (
+      state.shipments.find((shipment) => shipment.id === id) ??
+      state.uploads.get(id) ??
+      null
+    );
   }
 
   function orderedReports() {
-    return state.shipments
-      .map((shipment) => state.reports.get(shipment.id))
-      .filter(Boolean);
+    return Array.from(state.reports.values());
   }
 
   function resultPillHtml(id) {
@@ -221,6 +235,7 @@
       state.activeId = id;
       updateCardResult(id);
       renderResults();
+      renderBatch();
       return data;
     } catch (error) {
       showCardError(card, error);
@@ -233,6 +248,13 @@
         button.textContent = state.reports.has(id) ? 'Run again' : 'Evaluate shipment';
       }
     }
+  }
+
+  function runAllLabel(hasFailures) {
+    const count = state.shipments.length;
+    return hasFailures
+      ? `Retry all ${count} shipments`
+      : `Evaluate all ${count} shipments`;
   }
 
   async function runAllShipments() {
@@ -255,12 +277,12 @@
       const reports = orderedReports();
       if (reports.length > 0) state.activeId = reports[0].shipment.id;
       renderResults();
+      renderBatch();
       if (reports.length > 0) scrollToResults();
     } finally {
       state.batchRunning = false;
       els.runAll.disabled = false;
-      els.runAll.textContent =
-        failures > 0 ? 'Retry all 3 shipments' : 'Evaluate all 3 shipments';
+      els.runAll.textContent = runAllLabel(failures > 0);
       cardButtons.forEach((button) => {
         button.disabled = false;
         button.textContent = state.reports.has(button.dataset.run)
@@ -295,15 +317,18 @@
           (shipment) => shipment.id === report.shipment.id,
         );
         const isActive = report.shipment.id === state.activeId;
+        const kicker =
+          summary?.kind === 'upload'
+            ? 'UPLOADED · EVALUATED DATA'
+            : `SCENARIO ${String(scenarioIndex + 1).padStart(2, '0')} · ${esc(
+                summary?.demoGoal ?? 'REPORT',
+              )} GOAL`;
         return `<button class="report-tab ${verdictClass(report.verdict)}${
           isActive ? ' is-active' : ''
         }" type="button" role="tab" aria-selected="${isActive}" data-report-tab="${esc(
           report.shipment.id,
         )}">
-          <span class="tab-kicker">SCENARIO ${String(scenarioIndex + 1).padStart(
-            2,
-            '0',
-          )} · ${esc(summary?.demoGoal ?? 'REPORT')} GOAL</span>
+          <span class="tab-kicker">${kicker}</span>
           <span class="tab-label">${esc(report.shipment.label)}</span>
           <span class="tab-verdict">${esc(report.verdict)}</span>
         </button>`;
@@ -314,11 +339,93 @@
     const engineVersion = active.engine?.version ?? '1.0.0';
 
     els.results.innerHTML = `<div class="batch-bar">
-        <span><strong>${reports.length} of ${state.shipments.length}</strong> reports ready · simulated demo data</span>
+        <span><strong>${reports.length}</strong> report${
+          reports.length === 1 ? '' : 's'
+        } ready · built-ins are simulated demo data; uploads are evaluated as provided</span>
         <span class="mock-inline">DETERMINISTIC ENGINE v${esc(engineVersion)}</span>
       </div>
       <div class="report-tabs" role="tablist" aria-label="Evaluated shipments">${tabs}</div>
       <div id="active-report" role="tabpanel">${renderReport(active)}</div>`;
+  }
+
+  function uploadSummaryFromReport(report) {
+    const shipment = report.shipment ?? {};
+    const profile = report.profile ?? {};
+    return {
+      id: shipment.id,
+      label: shipment.label ?? 'Uploaded logger log',
+      scenario: 'Uploaded logger data evaluated with the selected product profile.',
+      demoGoal: 'UPLOADED',
+      productName: shipment.productName ?? 'Uploaded logger data',
+      lot: null,
+      productProfileId: profile.id ?? null,
+      profileName: profile.name ?? 'Unknown profile',
+      allowedMinC: profile.allowedMinC,
+      allowedMaxC: profile.allowedMaxC,
+      maxExcursionMinutes: profile.maxExcursionMinutes,
+      maxGapMinutes: profile.maxGapMinutes,
+      loggerId: shipment.loggerId ?? 'UPLOADED-CSV',
+      origin: null,
+      destination: null,
+      expectedStart: shipment.expectedStart,
+      expectedEnd: shipment.expectedEnd,
+      dataMode: 'upload',
+      dataLabel: 'UPLOADED LOGGER DATA',
+      kind: 'upload',
+    };
+  }
+
+  function renderBatch() {
+    const reports = orderedReports();
+    if (reports.length === 0) {
+      els.batchSection.hidden = true;
+      els.batchSummary.innerHTML = '';
+      els.batchRows.innerHTML = '';
+      return;
+    }
+
+    const summary = summarizeReports(reports);
+    const chips = summary.order
+      .map(
+        (verdict) =>
+          `<span class="batch-count ${verdictClass(verdict)}"><strong>${
+            summary.counts[verdict]
+          }</strong>${esc(verdict)}</span>`,
+      )
+      .join('');
+    els.batchSummary.innerHTML = `<span class="batch-count"><strong>${summary.total}</strong>TOTAL EVALUATED</span>${chips}`;
+
+    els.batchRows.innerHTML = sortReportsBySeverity(reports)
+      .map((report) => {
+        const item = summaryFor(report.shipment.id);
+        const dataLabel =
+          report.dataMode === 'mock'
+            ? 'Simulated demo'
+            : report.dataMode === 'upload'
+              ? 'Uploaded CSV'
+              : report.dataMode ?? 'Unknown';
+        const scenario =
+          item?.kind === 'upload'
+            ? 'Uploaded logger data'
+            : item?.scenario ?? 'Built-in demo shipment';
+        return `<tr>
+          <td><span class="batch-verdict ${verdictClass(report.verdict)}">${esc(
+            report.verdict,
+          )}</span></td>
+          <td>
+            <span class="batch-label">${esc(item?.label ?? report.shipment.label)}</span>
+            <span class="batch-scenario">${esc(scenario)}</span>
+          </td>
+          <td class="batch-data">${esc(dataLabel)}</td>
+          <td class="batch-conf">${esc(report.confidence)}%</td>
+          <td class="batch-evidence">${esc(keyEvidenceText(report))}</td>
+          <td><button class="batch-open" type="button" data-open="${esc(
+            report.shipment.id,
+          )}">View report</button></td>
+        </tr>`;
+      })
+      .join('');
+    els.batchSection.hidden = false;
   }
 
   function meterSvg(confidence) {
@@ -665,6 +772,7 @@
     const dataQuality = report.dataQuality ?? {};
     const verdictColor = verdictClass(report.verdict);
     const summary = summaryFor(shipment.id);
+    const isUpload = report.dataMode === 'upload';
     const scenarioIndex = state.shipments.findIndex((item) => item.id === shipment.id);
     const gaps = Array.isArray(dataQuality.gaps) ? dataQuality.gaps : [];
     const allowedRange =
@@ -734,22 +842,30 @@
       <tr><th>Logger</th><td>${esc(shipment.loggerId ?? 'Unknown')}</td></tr>
       <tr><th>Route</th><td>${esc(route)}</td></tr>
       <tr><th>Shipment window</th><td>${esc(windowLabel)}</td></tr>
-      <tr><th>Data mode</th><td><strong>MOCK</strong> · simulated demo data</td></tr>
+      <tr><th>Data mode</th><td>${
+        isUpload
+          ? '<strong>UPLOADED</strong> · evaluated as provided'
+          : '<strong>MOCK</strong> · simulated demo data'
+      }</td></tr>
       <tr><th>Engine</th><td>Deterministic v${esc(report.engine?.version ?? '1.0.0')} · UTC</td></tr>
     </tbody></table>`;
+
+    const kicker = isUpload
+      ? `UPLOADED · EVALUATED DATA · ${esc(shipment.label)}`
+      : `SCENARIO ${String(scenarioIndex + 1).padStart(2, '0')} · ${esc(
+          summary?.demoGoal ?? report.verdict,
+        )} GOAL · ${esc(shipment.label)} · lot ${esc(shipment.lot)}`;
+    const dataBanner = isUpload
+      ? `<p class="mock-banner upload-banner"><strong>UPLOADED LOGGER DATA</strong><span>Evaluated as provided; verify the source file. Not simulated demo data.</span></p>`
+      : `<p class="mock-banner"><strong>SIMULATED DEMO DATA</strong><span>Not a real patient, product, or shipment.</span></p>`;
 
     return `<article class="report-card ${verdictColor}">
       <div class="report-hero">
         <div class="report-hero-main">
-          <p class="report-kicker">SCENARIO ${String(scenarioIndex + 1).padStart(
-            2,
-            '0',
-          )} · ${esc(summary?.demoGoal ?? report.verdict)} GOAL · ${esc(shipment.label)} · lot ${esc(
-            shipment.lot,
-          )}</p>
+          <p class="report-kicker">${kicker}</p>
           <h3>${esc(report.verdict)}</h3>
           <p class="report-rationale">${esc(report.rationale)}</p>
-          <p class="mock-banner"><strong>SIMULATED DEMO DATA</strong><span>Not a real patient, product, or shipment.</span></p>
+          ${dataBanner}
         </div>
         <aside class="verdict-panel">
           <span class="verdict-word">VERDICT LOCKED BY RULES</span>
@@ -893,6 +1009,127 @@
     }
   }
 
+  function setCsvError(message) {
+    els.csvError.textContent = message ?? '';
+    els.csvError.hidden = !message;
+  }
+
+  function setCsvStatus(message) {
+    els.csvStatus.textContent = message ?? '';
+  }
+
+  function setCsvBusy(busy) {
+    state.csvBusy = busy;
+    els.csvSubmit.disabled = busy;
+    els.csvSubmit.textContent = busy ? 'Evaluating…' : 'Evaluate CSV';
+    els.csvSubmit.setAttribute('aria-busy', busy ? 'true' : 'false');
+  }
+
+  async function loadProfiles() {
+    try {
+      const response = await fetch('/api/profiles', {
+        headers: { accept: 'application/json' },
+      });
+      const data = await parseJsonResponse(response);
+      if (!response.ok) {
+        throw new Error(data?.error?.message || `HTTP ${response.status}`);
+      }
+      const profiles = Array.isArray(data?.profiles) ? data.profiles : [];
+      if (profiles.length === 0) throw new Error('No product profiles were returned.');
+      els.csvProfile.innerHTML = profiles
+        .map(
+          (profile) =>
+            `<option value="${esc(profile.id)}">${esc(profile.name)} · ${esc(
+              profile.allowedMinC,
+            )}–${esc(profile.allowedMaxC)}°C</option>`,
+        )
+        .join('');
+      const preferred = profiles.find((profile) => profile.id === 'vaccine-2-8');
+      if (preferred) els.csvProfile.value = preferred.id;
+      els.csvSubmit.disabled = false;
+    } catch (error) {
+      els.csvProfile.innerHTML = '<option value="">Profiles unavailable</option>';
+      els.csvSubmit.disabled = true;
+      setCsvStatus(
+        `Could not load product profiles. Start the server with npm start and reload. ${
+          error instanceof Error ? error.message : ''
+        }`,
+      );
+    }
+  }
+
+  async function handleCsvFile() {
+    const file = els.csvFile.files?.[0];
+    if (!file) return;
+    setCsvError('');
+    try {
+      const text = await file.text();
+      if (text.length > 200000) {
+        throw new Error('The selected CSV is too large. The limit is 200,000 characters.');
+      }
+      els.csvText.value = text;
+      setCsvStatus(`${file.name} loaded (${text.length.toLocaleString()} characters).`);
+    } catch (error) {
+      setCsvStatus('');
+      setCsvError(error instanceof Error ? error.message : 'Could not read the selected file.');
+    }
+  }
+
+  async function submitCsv(event) {
+    event.preventDefault();
+    if (state.csvBusy) return;
+    setCsvError('');
+    setCsvStatus('');
+
+    const profileId = els.csvProfile.value;
+    const csvText = els.csvText.value;
+    if (!profileId) {
+      setCsvError('Choose a product profile before evaluating the CSV.');
+      return;
+    }
+    if (!csvText.trim()) {
+      setCsvError('Paste a CSV or choose a .csv file before evaluating.');
+      return;
+    }
+
+    setCsvBusy(true);
+    try {
+      const response = await fetch('/api/evaluate-csv', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ profileId, csvText }),
+      });
+      const data = await parseJsonResponse(response);
+      if (!response.ok) {
+        throw new Error(data?.error?.message || `Request failed (HTTP ${response.status}).`);
+      }
+      if (!data || !data.verdict || !data.explanation || !data.shipment?.id) {
+        throw new Error('The server returned an incomplete report.');
+      }
+
+      state.uploads.set(data.shipment.id, uploadSummaryFromReport(data));
+      state.reports.set(data.shipment.id, data);
+      state.activeId = data.shipment.id;
+      renderResults();
+      renderBatch();
+      setCsvStatus(
+        `Evaluated ${data.dataQuality?.readingCount ?? 0} readings · verdict ${data.verdict}.`,
+      );
+      scrollToResults();
+    } catch (error) {
+      setCsvError(error instanceof Error ? error.message : 'Could not evaluate the CSV.');
+    } finally {
+      setCsvBusy(false);
+    }
+  }
+
+  function clearCsv() {
+    els.csvText.value = '';
+    els.csvFile.value = '';
+    setCsvError('');
+    setCsvStatus('');
+  }
+
   async function loadShipments() {
     els.runAll.disabled = true;
     try {
@@ -909,6 +1146,7 @@
       }
       state.shipments = shipments;
       renderShipmentCards();
+      els.runAll.textContent = runAllLabel(false);
       els.runAll.disabled = false;
     } catch (error) {
       els.grid.innerHTML = `<p class="loading">Could not load the built-in shipments. Start the server with <code>npm start</code> and reload. ${esc(
@@ -940,6 +1178,13 @@
   });
 
   els.wellknownButton.addEventListener('click', loadWellknown);
+  els.csvForm.addEventListener('submit', submitCsv);
+  els.csvFile.addEventListener('change', handleCsvFile);
+  els.csvClear.addEventListener('click', clearCsv);
+  els.batchSection.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-open]');
+    if (button) openReport(button.dataset.open);
+  });
 
   loadShipments();
-})();
+  loadProfiles();

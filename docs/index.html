@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta
+      name="description"
+      content="ColdChain Guardian static demo: the same deterministic cold-chain rules run in your browser. Simulated demo data; uploads are evaluated locally."
+    />
+    <title>ColdChain Guardian — Static demo (deterministic rules in the browser)</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="site-header">
+        <a class="brand" href="./" aria-label="ColdChain Guardian static demo home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 48 48" role="presentation">
+              <path d="M24 4 39 10v11c0 10-6.5 18.4-15 23C15.5 39.4 9 31 9 21V10L24 4Z" fill="none" stroke="currentColor" stroke-width="2.4" />
+              <path d="M24 12v24M16 17l16 14M32 17 16 31" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <circle cx="24" cy="24" r="2.4" fill="currentColor" />
+            </svg>
+          </span>
+          <span class="brand-copy">
+            <span class="brand-name">ColdChain Guardian</span>
+            <span class="brand-sub">Static demo · same deterministic rules</span>
+          </span>
+        </a>
+        <div class="header-tags">
+          <span class="tag tag-alert">STATIC DEMO · NO SERVER</span>
+          <span class="tag">SAME RULES MODULE</span>
+        </div>
+      </header>
+
+      <main>
+        <section class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">GITHUB PAGES · BROWSER-ONLY DEMO</p>
+            <h1>Temperature evidence, not guesswork.</h1>
+            <p class="hero-lede">
+              This static page imports the exact same deterministic rules module as the Node demo.
+              Everything runs locally in your browser: no server, no Gemini key, no network calls
+              for verdicts. Built-in shipments are simulated demo data; uploaded CSVs are evaluated
+              as provided. The engine never returns KEEP when the logger data is missing or malformed.
+            </p>
+            <div class="hero-actions">
+              <button class="btn btn-primary" id="run-all" type="button">
+                Evaluate all demo shipments
+              </button>
+              <a class="btn btn-quiet" href="#intake">Upload a CSV</a>
+              <a class="btn btn-quiet" href="#how-it-works">How it decides</a>
+            </div>
+            <p class="demo-note">
+              <strong>All built-in shipments are simulated demo data.</strong> They are not real
+              patient, product, or shipment data. Explanations are deterministic templates because
+              this static demo has no AI layer.
+            </p>
+            <p class="static-banner">
+              <strong>STATIC GITHUB PAGES BUILD</strong>
+              <span>
+                The same <code>lib/rules.js</code> module is copied unchanged into this page at build
+                time. Expected URL:
+                <a href="https://skylord1222a.github.io/coldchain-guardian/">skylord1222a.github.io/coldchain-guardian</a>
+                (pending Pages enablement on <code>main</code> / <code>docs</code>).
+              </span>
+            </p>
+          </div>
+          <aside class="verdict-key" aria-label="Verdict key">
+            <p class="eyebrow">VERDICT KEY</p>
+            <div class="key-row">
+              <span class="key-dot keep"></span>
+              <div><strong>KEEP</strong><span>Verified and within profile limits.</span></div>
+            </div>
+            <div class="key-row">
+              <span class="key-dot quarantine"></span>
+              <div><strong>QUARANTINE</strong><span>Excursion; hold for pharmacist or quality review.</span></div>
+            </div>
+            <div class="key-row">
+              <span class="key-dot discard"></span>
+              <div><strong>DISCARD</strong><span>Recorded evidence meets a discard condition.</span></div>
+            </div>
+            <div class="key-row">
+              <span class="key-dot review"></span>
+              <div><strong>NEEDS REVIEW</strong><span>Data is incomplete or confidence is below 80%.</span></div>
+            </div>
+          </aside>
+        </section>
+
+        <section class="section">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">BUILT-IN SHIPMENTS</p>
+              <h2>Run a shipment in one click</h2>
+            </div>
+            <p class="section-note">
+              Every scenario is deterministic and evaluated in this browser tab. Uploaded data is
+              labelled separately from simulated demo data.
+            </p>
+          </div>
+          <div id="shipment-grid" class="shipment-grid" aria-live="polite">
+            <p class="loading">Loading built-in shipments…</p>
+          </div>
+        </section>
+
+        <section class="section intake-section" id="intake">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">BRING YOUR OWN DATA</p>
+              <h2>Upload or paste a logger CSV</h2>
+            </div>
+            <p class="section-note">
+              Parsed and evaluated locally by the same rules module. Malformed input is rejected
+              before any verdict, so it can never produce a KEEP.
+            </p>
+          </div>
+          <div class="intake-grid">
+            <form class="intake-card" id="csv-form" novalidate>
+              <div class="field-row">
+                <label class="field">
+                  <span>Product profile</span>
+                  <select id="csv-profile" name="profile" required></select>
+                </label>
+                <label class="field">
+                  <span>CSV file</span>
+                  <input id="csv-file" name="file" type="file" accept=".csv,text/csv" />
+                </label>
+              </div>
+              <label class="field">
+                <span>Or paste CSV</span>
+                <textarea
+                  id="csv-text"
+                  name="csv"
+                  rows="8"
+                  spellcheck="false"
+                  placeholder="timestamp,tempC&#10;2026-12-08T00:00:00.000Z,4.1&#10;2026-12-08T00:30:00.000Z,4.4"
+                ></textarea>
+              </label>
+              <div class="intake-actions">
+                <button class="btn btn-primary" id="csv-submit" type="submit">Evaluate CSV</button>
+                <button class="btn btn-quiet" id="csv-clear" type="button">Clear</button>
+                <span class="intake-status" id="csv-status" role="status"></span>
+              </div>
+              <p class="intake-error" id="csv-error" role="alert" hidden></p>
+            </form>
+            <aside class="intake-card intake-sample-card">
+              <h3>Sample CSVs</h3>
+              <p>Three files that match the built-in demo shipments. Download, edit, re-upload.</p>
+              <ul class="sample-list">
+                <li>
+                  <a href="./samples/clean-vaccine.csv" download>clean-vaccine.csv</a>
+                  <span class="sample-verdict v-keep">KEEP</span>
+                </li>
+                <li>
+                  <a href="./samples/excursion-insulin.csv" download>excursion-insulin.csv</a>
+                  <span class="sample-verdict v-quarantine">QUARANTINE</span>
+                </li>
+                <li>
+                  <a href="./samples/gap-chilled-food.csv" download>gap-chilled-food.csv</a>
+                  <span class="sample-verdict v-review">NEEDS REVIEW</span>
+                </li>
+              </ul>
+              <p class="intake-note">
+                Required columns: <code>timestamp</code> and <code>tempC</code>. Timestamps must be
+                ISO 8601 with a timezone (UTC recommended). Up to 5,000 rows.
+              </p>
+            </aside>
+          </div>
+        </section>
+
+        <section class="section" id="results-section">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">REPORT</p>
+              <h2>Verdict and evidence</h2>
+            </div>
+            <p class="section-note">
+              Readable in 30 seconds. Every report includes the machine-readable JSON.
+            </p>
+          </div>
+          <div id="results" class="results" aria-live="polite">
+            <div class="empty-state" id="empty-state">
+              <span class="empty-mark" aria-hidden="true">
+                <svg viewBox="0 0 48 48" role="presentation">
+                  <path d="M24 5 38 11v10c0 9.3-6 17.3-14 21.5C16 38.3 10 30.3 10 21V11L24 5Z" fill="none" stroke="currentColor" stroke-width="2" />
+                  <path d="M17 24h14M24 17v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                </svg>
+              </span>
+              <h3>No report yet</h3>
+              <p>
+                Run all demo shipments or choose one above. The verdict is computed locally by the
+                deterministic rules before any explanation is written.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section class="section batch-section" id="batch-section" hidden>
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">BATCH TRIAGE</p>
+              <h2>Shipments sorted by severity</h2>
+            </div>
+            <p class="section-note">
+              DISCARD first, then QUARANTINE, NEEDS REVIEW, and KEEP. Built-ins are simulated demo
+              data; uploads are evaluated as provided. No monetary values are used.
+            </p>
+          </div>
+          <div class="batch-summary" id="batch-summary"></div>
+          <div class="batch-table-wrap">
+            <table class="batch-table">
+              <thead>
+                <tr>
+                  <th scope="col">Verdict</th>
+                  <th scope="col">Shipment</th>
+                  <th scope="col">Data</th>
+                  <th scope="col">Confidence</th>
+                  <th scope="col">Key evidence</th>
+                  <th scope="col"><span class="visually-hidden">Open report</span></th>
+                </tr>
+              </thead>
+              <tbody id="batch-rows"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="section split-section" id="how-it-works">
+          <div class="split-copy">
+            <p class="eyebrow">DETERMINISTIC RULES</p>
+            <h2>Fail-closed by design</h2>
+            <p>
+              This page has no AI layer. Verdicts, confidence, and evidence come only from code, and
+              the static build imports the same rules file used by the Node server demo.
+            </p>
+          </div>
+          <ol class="rule-list">
+            <li>
+              <span>01</span>
+              <div>
+                <strong>Validate the input</strong>
+                <p>CSV shape, timestamps, temperatures, sensor faults, duplicates, and coverage.</p>
+              </div>
+            </li>
+            <li>
+              <span>02</span>
+              <div>
+                <strong>Measure the excursion</strong>
+                <p>Forward-held out-of-range time, peak and low temperature, freeze time, and logger gaps.</p>
+              </div>
+            </li>
+            <li>
+              <span>03</span>
+              <div>
+                <strong>Apply the fail-closed order</strong>
+                <p>
+                  DISCARD if proven; otherwise NEEDS REVIEW when data is unverifiable; QUARANTINE
+                  for a proven excursion; KEEP only when everything is usable and confidence is at
+                  least 80%.
+                </p>
+              </div>
+            </li>
+          </ol>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <p>
+          Static demo: runs the same deterministic rules module in your browser. It applies the
+          product profile it is given and does not replace a pharmacist's or quality lead's release
+          decision. It is a triage aid, not regulatory or medical advice.
+        </p>
+        <p>
+          Built for LabLab Agent Stack 48 · Track 1 · Solo.
+          <a href="https://github.com/Skylord1222A/coldchain-guardian">Source repository</a> ·
+          Wellknown discovery and Gemini explanations are optional server-demo features and never
+          affect a verdict.
+        </p>
+      </footer>
+    </div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

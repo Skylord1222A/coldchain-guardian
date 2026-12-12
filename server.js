@@ -4,6 +4,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { evaluateShipment, ENGINE_VERSION } from './lib/rules.js';
 import { explainReport } from './lib/explanation.js';
+import { CsvError, parseReadingsCsv } from './lib/csv.js';
 import {
   searchRelatedTools,
   WELLKNOWN_DOCS_URL,
@@ -12,12 +13,15 @@ import {
   profiles,
   getShipment,
   listShipmentSummaries,
+  listProfileSummaries,
 } from './data/fixtures.js';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC_DIR = join(ROOT, 'public');
 const DEFAULT_PORT = 4780;
 const BODY_LIMIT_BYTES = 16 * 1024;
+const CSV_BODY_LIMIT_BYTES = 512 * 1024;
+const MAX_CSV_TEXT_CHARS = 200000;
 const WELLKNOWN_CACHE_MS = 5 * 60 * 1000;
 
 const MIME_TYPES = {
@@ -28,6 +32,7 @@ const MIME_TYPES = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.txt': 'text/plain; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
 };
 
 function applySecurityHeaders(res) {
@@ -54,7 +59,7 @@ function sendError(res, status, code, message) {
   sendJson(res, status, { error: { code, message } });
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, limitBytes = BODY_LIMIT_BYTES) {
   return new Promise((resolvePromise, rejectPromise) => {
     let size = 0;
     let tooLarge = false;
@@ -63,7 +68,7 @@ function readJsonBody(req) {
     req.on('data', (chunk) => {
       if (tooLarge) return;
       size += chunk.length;
-      if (size > BODY_LIMIT_BYTES) {
+      if (size > limitBytes) {
         tooLarge = true;
         rejectPromise(Object.assign(new Error('Request body too large'), { status: 413 }));
         return;
@@ -96,10 +101,15 @@ async function serveStatic(req, res, pathname) {
 
   try {
     const file = await readFile(filePath);
+    const extension = extname(filePath).toLowerCase();
     res.statusCode = 200;
-    res.setHeader('Content-Type', MIME_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream');
+    res.setHeader('Content-Type', MIME_TYPES[extension] ?? 'application/octet-stream');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Length', file.length);
+    if (extension === '.csv') {
+      const filename = filePath.split(sep).pop().replace(/[^a-zA-Z0-9._-]/g, '_');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    }
     if (req.method === 'HEAD') {
       res.end();
       return;
@@ -108,6 +118,30 @@ async function serveStatic(req, res, pathname) {
   } catch {
     sendError(res, 404, 'NOT_FOUND', 'File not found.');
   }
+}
+
+function buildUploadedShipment(readings, profile, sequence) {
+  const first = readings[0];
+  const last = readings[readings.length - 1];
+  return {
+    id: `upload-${sequence}`,
+    label: `Uploaded ${profile.name} log`,
+    scenario: 'User-supplied logger CSV evaluated with the selected product profile.',
+    demoGoal: 'UPLOADED',
+    productName: 'Uploaded logger data',
+    lot: null,
+    productProfileId: profile.id,
+    loggerId: 'UPLOADED-CSV',
+    carrier: null,
+    origin: null,
+    destination: null,
+    expectedStart: first.t,
+    expectedEnd: last.t,
+    dataMode: 'upload',
+    dataLabel: 'UPLOADED LOGGER DATA',
+    readings,
+    kind: 'upload',
+  };
 }
 
 function createRequestHandler(options) {
@@ -119,6 +153,7 @@ function createRequestHandler(options) {
   } = options;
 
   let wellknownCache = null;
+  let uploadSequence = 0;
 
   return async function handleRequest(req, res) {
     applySecurityHeaders(res);
@@ -167,6 +202,89 @@ function createRequestHandler(options) {
         dataLabel: 'SIMULATED DEMO DATA',
         shipments: listShipmentSummaries(),
       });
+      return;
+    }
+
+    if (pathname === '/api/profiles') {
+      if (req.method !== 'GET') {
+        res.setHeader('Allow', 'GET');
+        sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET for this endpoint.');
+        return;
+      }
+      sendJson(res, 200, { profiles: listProfileSummaries() });
+      return;
+    }
+
+    if (pathname === '/api/evaluate-csv') {
+      if (req.method !== 'POST') {
+        res.setHeader('Allow', 'POST');
+        sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use POST for this endpoint.');
+        return;
+      }
+
+      let body;
+      try {
+        body = await readJsonBody(req, CSV_BODY_LIMIT_BYTES);
+      } catch (error) {
+        sendError(res, error.status ?? 400, 'BAD_REQUEST', error.message);
+        return;
+      }
+
+      const profileId = typeof body?.profileId === 'string' ? body.profileId.trim() : '';
+      const profile = profiles[profileId];
+      if (!profile) {
+        sendError(
+          res,
+          400,
+          'UNKNOWN_PROFILE',
+          'Choose a valid product profile: vaccine-2-8, insulin-2-8, or chilled-food-0-4.',
+        );
+        return;
+      }
+
+      const csvText = typeof body?.csvText === 'string' ? body.csvText : '';
+      if (!csvText.trim()) {
+        sendError(res, 400, 'BAD_CSV', 'The CSV is empty. Provide a header and at least one reading.');
+        return;
+      }
+      if (csvText.length > MAX_CSV_TEXT_CHARS) {
+        sendError(
+          res,
+          413,
+          'CSV_TOO_LARGE',
+          `The CSV is too large. The limit is ${MAX_CSV_TEXT_CHARS} characters.`,
+        );
+        return;
+      }
+
+      let parsed;
+      try {
+        parsed = parseReadingsCsv(csvText);
+      } catch (error) {
+        if (error instanceof CsvError) {
+          sendJson(res, 400, {
+            error: {
+              code: 'BAD_CSV',
+              message: error.message,
+              csvCode: error.code,
+              row: error.row,
+            },
+          });
+          return;
+        }
+        throw error;
+      }
+
+      uploadSequence += 1;
+      const shipment = buildUploadedShipment(parsed.readings, profile, uploadSequence);
+      const report = evaluateShipment(shipment, profile);
+      const explanation = await explainReport(report, {
+        apiKey: geminiApiKey,
+        model: geminiModel,
+        fetchImpl: explanationFetchImpl,
+      });
+
+      sendJson(res, 200, { ...report, explanation });
       return;
     }
 

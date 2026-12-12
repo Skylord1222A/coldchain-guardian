@@ -144,3 +144,16 @@ test('the Gemini prompt contains the computed report and an explicit no-change i
   assert.match(prompt, /"dataLabel": "SIMULATED DEMO DATA"/);
   assert.match(prompt, /pharmacist or quality lead/);
 });
+test('uploaded logger data is labelled as uploaded, not as simulated demo data', () => {
+  const report = { ...cleanReport(), dataMode: 'upload' };
+
+  const text = buildTemplateExplanation(report);
+  assert.match(text, /uploaded logger data/i);
+  assert.doesNotMatch(text, /simulated demo data/i);
+  assert.match(text, /^KEEP\./);
+  assert.match(text, /does not replace a pharmacist/i);
+
+  const prompt = buildGeminiPrompt(report);
+  assert.match(prompt, /"dataMode": "upload"/);
+  assert.match(prompt, /uploaded logger data/i);
+});

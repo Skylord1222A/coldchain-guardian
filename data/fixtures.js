@@ -157,6 +157,30 @@ export const shipments = [
       skipAt: (minute) => minute > 480 && minute < 780,
     }),
   },
+  {
+    id: 'discard-chilled-food',
+    label: 'Chilled food severe excursion',
+    scenario:
+      'Recorded readings reach 15°C for six consecutive hours, far beyond the chilled-food discard thresholds.',
+    demoGoal: 'DISCARD',
+    productName: 'Demo chilled meal trays (fictional product)',
+    lot: 'DEMO-FD-9914',
+    productProfileId: 'chilled-food-0-4',
+    loggerId: 'DEMO-LOGGER-A4',
+    carrier: 'Demo Carrier Network',
+    origin: 'Demo Distribution Hub',
+    destination: 'Demo Regional Food Bank',
+    expectedStart: DEMO_START,
+    expectedEnd: demoEnd,
+    dataMode: 'mock',
+    dataLabel: 'SIMULATED DEMO DATA',
+    readings: generateReadings({
+      tempAt: (minute) => {
+        if (minute >= 360 && minute < 720) return 15.0;
+        return normalChilledTemp(minute);
+      },
+    }),
+  },
 ];
 
 export const shipmentsById = Object.fromEntries(
@@ -190,6 +214,24 @@ export function listShipmentSummaries() {
       expectedEnd: shipment.expectedEnd,
       dataMode: shipment.dataMode,
       dataLabel: shipment.dataLabel,
+      kind: 'demo',
     };
   });
+}
+
+export function listProfileSummaries() {
+  return Object.values(profiles).map((profile) => ({
+    id: profile.id,
+    name: profile.name,
+    description: profile.description,
+    allowedMinC: profile.allowedMinC,
+    allowedMaxC: profile.allowedMaxC,
+    maxExcursionMinutes: profile.maxExcursionMinutes,
+    discardExcursionMinutes: profile.discardExcursionMinutes,
+    discardPeakC: profile.discardPeakC,
+    freezeThresholdC: profile.freezeThresholdC,
+    maxFreezeMinutes: profile.maxFreezeMinutes,
+    maxGapMinutes: profile.maxGapMinutes,
+    expectedIntervalMinutes: profile.expectedIntervalMinutes,
+  }));
 }

@@ -41,17 +41,19 @@
             <p class="hero-lede">
               A specialized agent for clinics, pharmacies, and food logistics. It applies the
               product's storage rules in deterministic code, then explains the result in plain
-              language. It never returns KEEP when the logger data is missing.
+              language. Run the built-in scenarios, or upload your own logger CSV. It never returns KEEP when the logger data is missing or malformed.
             </p>
             <div class="hero-actions">
               <button class="btn btn-primary" id="run-all" type="button">
-                Evaluate all 3 shipments
+                Evaluate all demo shipments
               </button>
+              <a class="btn btn-quiet" href="#intake">Upload a CSV</a>
               <a class="btn btn-quiet" href="#how-it-works">How it decides</a>
             </div>
             <p class="demo-note">
-              <strong>All three shipments are simulated demo data.</strong> They are not real
-              patient, product, or shipment data. Timelines and thresholds are illustrative.
+              <strong>All built-in shipments are simulated demo data.</strong> They are not real
+              patient, product, or shipment data. Uploaded CSVs are evaluated as provided and are
+              labelled separately.
             </p>
           </div>
           <aside class="verdict-key" aria-label="Verdict key">
@@ -91,6 +93,73 @@
           </div>
         </section>
 
+        <section class="section intake-section" id="intake">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">BRING YOUR OWN DATA · OPTIONAL</p>
+              <h2>Upload or paste a logger CSV</h2>
+            </div>
+            <p class="section-note">
+              Evaluated by the same deterministic engine. Malformed input is rejected before any
+              verdict, so it can never produce a KEEP. Uploaded data is not simulated demo data.
+            </p>
+          </div>
+          <div class="intake-grid">
+            <form class="intake-card" id="csv-form" novalidate>
+              <div class="field-row">
+                <label class="field">
+                  <span>Product profile</span>
+                  <select id="csv-profile" name="profile" required>
+                    <option value="">Loading profiles…</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>CSV file</span>
+                  <input id="csv-file" name="file" type="file" accept=".csv,text/csv" />
+                </label>
+              </div>
+              <label class="field">
+                <span>Or paste CSV</span>
+                <textarea
+                  id="csv-text"
+                  name="csv"
+                  rows="8"
+                  spellcheck="false"
+                  placeholder="timestamp,tempC&#10;2026-12-08T00:00:00.000Z,4.1&#10;2026-12-08T00:30:00.000Z,4.4"
+                ></textarea>
+              </label>
+              <div class="intake-actions">
+                <button class="btn btn-primary" id="csv-submit" type="submit">Evaluate CSV</button>
+                <button class="btn btn-quiet" id="csv-clear" type="button">Clear</button>
+                <span class="intake-status" id="csv-status" role="status"></span>
+              </div>
+              <p class="intake-error" id="csv-error" role="alert" hidden></p>
+            </form>
+            <aside class="intake-card intake-sample-card">
+              <h3>Sample CSVs</h3>
+              <p>Three files that match the built-in demo shipments. Download, edit, re-upload.</p>
+              <ul class="sample-list">
+                <li>
+                  <a href="/samples/clean-vaccine.csv" download>clean-vaccine.csv</a>
+                  <span class="sample-verdict v-keep">KEEP</span>
+                </li>
+                <li>
+                  <a href="/samples/excursion-insulin.csv" download>excursion-insulin.csv</a>
+                  <span class="sample-verdict v-quarantine">QUARANTINE</span>
+                </li>
+                <li>
+                  <a href="/samples/gap-chilled-food.csv" download>gap-chilled-food.csv</a>
+                  <span class="sample-verdict v-review">NEEDS REVIEW</span>
+                </li>
+              </ul>
+              <p class="intake-note">
+                Required columns: <code>timestamp</code> and <code>tempC</code>. Timestamps must be
+                ISO 8601 with a timezone (UTC recommended). Up to 5,000 rows.
+              </p>
+            </aside>
+          </div>
+        </section>
+
         <section class="section" id="results-section">
           <div class="section-head">
             <div>
@@ -115,6 +184,35 @@
                 any AI explanation is requested.
               </p>
             </div>
+          </div>
+        </section>
+
+        <section class="section batch-section" id="batch-section" hidden>
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">BATCH TRIAGE</p>
+              <h2>Shipments sorted by severity</h2>
+            </div>
+            <p class="section-note">
+              DISCARD first, then QUARANTINE, NEEDS REVIEW, and KEEP. Built-ins are simulated demo
+              data; uploads are evaluated as provided. No monetary values are used.
+            </p>
+          </div>
+          <div class="batch-summary" id="batch-summary"></div>
+          <div class="batch-table-wrap">
+            <table class="batch-table">
+              <thead>
+                <tr>
+                  <th scope="col">Verdict</th>
+                  <th scope="col">Shipment</th>
+                  <th scope="col">Data</th>
+                  <th scope="col">Confidence</th>
+                  <th scope="col">Key evidence</th>
+                  <th scope="col"><span class="visually-hidden">Open report</span></th>
+                </tr>
+              </thead>
+              <tbody id="batch-rows"></tbody>
+            </table>
           </div>
         </section>
 
@@ -193,6 +291,6 @@
         <p>Built for LabLab Agent Stack 48 · Track 1 · Solo. Demo data is simulated.</p>
       </footer>
     </div>
-    <script src="/app.js" defer></script>
+    <script type="module" src="/app.js"></script>
   </body>
 </html>
