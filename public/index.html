@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="ColdChain Guardian: deterministic cold-chain excursion triage for vaccines, insulin, and chilled food. Simulated demo data."
+    />
+    <title>ColdChain Guardian — Deterministic cold-chain triage</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="site-header">
+        <a class="brand" href="/" aria-label="ColdChain Guardian home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 48 48" role="presentation">
+              <path d="M24 4 39 10v11c0 10-6.5 18.4-15 23C15.5 39.4 9 31 9 21V10L24 4Z" fill="none" stroke="currentColor" stroke-width="2.4" />
+              <path d="M24 12v24M16 17l16 14M32 17 16 31" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <circle cx="24" cy="24" r="2.4" fill="currentColor" />
+            </svg>
+          </span>
+          <span class="brand-copy">
+            <span class="brand-name">ColdChain Guardian</span>
+            <span class="brand-sub">Deterministic cold-chain triage</span>
+          </span>
+        </a>
+        <div class="header-tags">
+          <span class="tag tag-alert">SIMULATED DEMO DATA</span>
+          <span class="tag">LABLAB AGENT STACK 48</span>
+        </div>
+      </header>
+
+      <main>
+        <section class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">TRACK 1 · SPECIALIZED AI AGENTS</p>
+            <h1>Temperature evidence, not guesswork.</h1>
+            <p class="hero-lede">
+              A specialized agent for clinics, pharmacies, and food logistics. It applies the
+              product's storage rules in deterministic code, then explains the result in plain
+              language. It never returns KEEP when the logger data is missing.
+            </p>
+            <div class="hero-actions">
+              <button class="btn btn-primary" id="run-all" type="button">
+                Evaluate all 3 shipments
+              </button>
+              <a class="btn btn-quiet" href="#how-it-works">How it decides</a>
+            </div>
+            <p class="demo-note">
+              <strong>All three shipments are simulated demo data.</strong> They are not real
+              patient, product, or shipment data. Timelines and thresholds are illustrative.
+            </p>
+          </div>
+          <aside class="verdict-key" aria-label="Verdict key">
+            <p class="eyebrow">VERDICT KEY</p>
+            <div class="key-row">
+              <span class="key-dot keep"></span>
+              <div><strong>KEEP</strong><span>Verified and within profile limits.</span></div>
+            </div>
+            <div class="key-row">
+              <span class="key-dot quarantine"></span>
+              <div><strong>QUARANTINE</strong><span>Excursion; hold for pharmacist or quality review.</span></div>
+            </div>
+            <div class="key-row">
+              <span class="key-dot discard"></span>
+              <div><strong>DISCARD</strong><span>Recorded evidence meets a discard condition.</span></div>
+            </div>
+            <div class="key-row">
+              <span class="key-dot review"></span>
+              <div><strong>NEEDS REVIEW</strong><span>Data is incomplete or confidence is below 80%.</span></div>
+            </div>
+          </aside>
+        </section>
+
+        <section class="section">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">BUILT-IN SHIPMENTS</p>
+              <h2>Run a shipment in one click</h2>
+            </div>
+            <p class="section-note">
+              Each scenario is deterministic. The AI layer writes only the explanation; it cannot
+              change the verdict.
+            </p>
+          </div>
+          <div id="shipment-grid" class="shipment-grid" aria-live="polite">
+            <p class="loading">Loading built-in shipments…</p>
+          </div>
+        </section>
+
+        <section class="section" id="results-section">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">REPORT</p>
+              <h2>Verdict and evidence</h2>
+            </div>
+            <p class="section-note">
+              Readable in 30 seconds. Every report includes the full machine-readable JSON.
+            </p>
+          </div>
+          <div id="results" class="results" aria-live="polite">
+            <div class="empty-state" id="empty-state">
+              <span class="empty-mark" aria-hidden="true">
+                <svg viewBox="0 0 48 48" role="presentation">
+                  <path d="M24 5 38 11v10c0 9.3-6 17.3-14 21.5C16 38.3 10 30.3 10 21V11L24 5Z" fill="none" stroke="currentColor" stroke-width="2" />
+                  <path d="M17 24h14M24 17v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                </svg>
+              </span>
+              <h3>No report yet</h3>
+              <p>
+                Run all three shipments or choose one above. The verdict is computed by code before
+                any AI explanation is requested.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section class="section split-section" id="how-it-works">
+          <div class="split-copy">
+            <p class="eyebrow">DETERMINISTIC RULES</p>
+            <h2>Fail-closed by design</h2>
+            <p>
+              Every verdict is derived before a language model is called. The model receives the
+              finished evidence and is instructed not to change it.
+            </p>
+          </div>
+          <ol class="rule-list">
+            <li>
+              <span>01</span>
+              <div>
+                <strong>Validate the input</strong>
+                <p>Profile thresholds, timestamps, temperatures, sensor faults, duplicates, and shipment coverage.</p>
+              </div>
+            </li>
+            <li>
+              <span>02</span>
+              <div>
+                <strong>Measure the excursion</strong>
+                <p>Forward-held out-of-range time, peak and low temperature, freeze time, and logger gaps.</p>
+              </div>
+            </li>
+            <li>
+              <span>03</span>
+              <div>
+                <strong>Apply the fail-closed order</strong>
+                <p>
+                  DISCARD if proven; otherwise NEEDS REVIEW when data is unverifiable; QUARANTINE
+                  for a proven excursion; KEEP only when everything is usable and confidence is at
+                  least 80%.
+                </p>
+              </div>
+            </li>
+          </ol>
+        </section>
+
+        <section class="section wellknown-section">
+          <div class="split-copy">
+            <p class="eyebrow">OPTIONAL · BEST USE OF WELLKNOWN</p>
+            <h2>Discover related MCP tools</h2>
+            <p>
+              This read-only path calls Wellknown's documented anonymous search API for
+              temperature-sensor monitoring tools. It is optional, fails gracefully, and is never
+              used to compute a verdict.
+            </p>
+          </div>
+          <div class="wellknown-panel">
+            <div class="wellknown-actions">
+              <button class="btn btn-secondary" id="wellknown-button" type="button">
+                Search Wellknown
+              </button>
+              <a
+                class="text-link"
+                href="https://wellknown.network/docs/api"
+                target="_blank"
+                rel="noreferrer"
+              >API docs</a>
+            </div>
+            <div id="wellknown-results" class="wellknown-results" aria-live="polite">
+              <p class="wellknown-idle">Optional external discovery. The core demo works offline.</p>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <p>
+          ColdChain Guardian applies the product profile it is given. It does not replace a
+          pharmacist's or quality lead's release decision.
+        </p>
+        <p>Built for LabLab Agent Stack 48 · Track 1 · Solo. Demo data is simulated.</p>
+      </footer>
+    </div>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

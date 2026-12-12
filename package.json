@@ -1,0 +1,16 @@
+{
+  "name": "coldchain-guardian",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic cold-chain excursion triage with an optional Gemini explanation layer.",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test",
+    "evaluate": "node scripts/evaluate.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,293 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createAppServer } from '../server.js';
+
+async function withServer(options, run) {
+  const server = createAppServer(options);
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    return await run(base);
+  } finally {
+    await new Promise((resolve) => {
+      server.closeAllConnections?.();
+      server.close(resolve);
+    });
+  }
+}
+
+async function postEvaluation(base, body) {
+  return fetch(`${base}/api/evaluate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+test('health, shipment index, and static assets expose no secrets and set security headers', async () => {
+  await withServer({ geminiApiKey: '', geminiModel: 'gemini-test' }, async (base) => {
+    const health = await fetch(`${base}/api/health`);
+    assert.equal(health.status, 200);
+    assert.equal(health.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(health.headers.get('x-frame-options'), 'DENY');
+    assert.equal(health.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(health.headers.get('content-security-policy'), /default-src 'self'/);
+    const healthBody = await health.json();
+    assert.equal(healthBody.status, 'ok');
+    assert.equal(healthBody.engine, 'deterministic');
+    assert.equal(healthBody.aiConfigured, false);
+    assert.equal(healthBody.demoDataOnly, true);
+    assert.equal(healthBody.wellknown.enabled, true);
+
+    const shipments = await fetch(`${base}/api/shipments`);
+    assert.equal(shipments.status, 200);
+    assert.equal(shipments.headers.get('cache-control'), 'no-store');
+    const shipmentBody = await shipments.json();
+    assert.equal(shipmentBody.dataMode, 'mock');
+    assert.equal(shipmentBody.dataLabel, 'SIMULATED DEMO DATA');
+    assert.deepEqual(
+      shipmentBody.shipments.map((shipment) => shipment.id),
+      ['clean-vaccine', 'excursion-insulin', 'gap-chilled-food'],
+    );
+    assert.deepEqual(
+      shipmentBody.shipments.map((shipment) => shipment.demoGoal),
+      ['KEEP', 'QUARANTINE', 'NEEDS REVIEW'],
+    );
+
+    const page = await fetch(`${base}/`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type'), /text\/html/);
+    const html = await page.text();
+    assert.match(html, /ColdChain Guardian/);
+    assert.match(html, /SIMULATED DEMO DATA/);
+    assert.match(html, /never returns KEEP when the logger data is missing/i);
+
+    const css = await fetch(`${base}/styles.css`);
+    assert.equal(css.status, 200);
+    assert.match(css.headers.get('content-type'), /text\/css/);
+
+    const app = await fetch(`${base}/app.js`);
+    assert.equal(app.status, 200);
+    assert.match(app.headers.get('content-type'), /javascript/);
+
+    const head = await fetch(`${base}/`, { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), '');
+
+    const missing = await fetch(`${base}/does-not-exist`);
+    assert.equal(missing.status, 404);
+    assert.equal((await missing.json()).error.code, 'NOT_FOUND');
+
+    const traversal = await fetch(`${base}/%2e%2e%2fserver.js`);
+    assert.equal(traversal.status, 404);
+  });
+});
+
+test('all three built-in shipments return their expected verdicts with template explanations', async () => {
+  const expectations = [
+    ['clean-vaccine', 'KEEP', 100],
+    ['excursion-insulin', 'QUARANTINE', 100],
+    ['gap-chilled-food', 'NEEDS REVIEW', 65],
+  ];
+
+  await withServer({ geminiApiKey: '' }, async (base) => {
+    for (const [shipmentId, verdict, confidence] of expectations) {
+      const response = await postEvaluation(base, { shipmentId });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+
+      assert.equal(body.verdict, verdict, `${shipmentId}: verdict`);
+      assert.equal(body.confidence, confidence, `${shipmentId}: confidence`);
+      assert.equal(body.dataMode, 'mock');
+      assert.equal(body.dataLabel, 'SIMULATED DEMO DATA');
+      assert.equal(body.shipment.id, shipmentId);
+      assert.ok(body.evidence.length > 0);
+      assert.ok(body.readings.length > 0);
+      assert.equal(body.explanation.source, 'template');
+      assert.match(body.explanation.label, /no Gemini key/i);
+      assert.equal(body.explanation.model, null);
+      assert.ok(body.explanation.text.includes(verdict));
+      assert.match(body.explanation.text, /simulated demo data/i);
+    }
+  });
+});
+
+test('a configured Gemini key stays server-side, is sent by header, and never leaks into responses', async () => {
+  const secret = 'unit-test-server-gemini-secret';
+  let captured = null;
+
+  await withServer(
+    {
+      geminiApiKey: secret,
+      geminiModel: 'gemini-test',
+      explanationFetchImpl: async (url, init) => {
+        captured = { url, init };
+        return new Response('denied', { status: 401 });
+      },
+    },
+    async (base) => {
+      const health = await fetch(`${base}/api/health`);
+      const healthBody = await health.json();
+      assert.equal(healthBody.aiConfigured, true);
+      assert.equal(JSON.stringify(healthBody).includes(secret), false);
+
+      const response = await postEvaluation(base, { shipmentId: 'clean-vaccine' });
+      const body = await response.json();
+
+      assert.ok(captured);
+      assert.equal(captured.url.includes(secret), false);
+      assert.equal(captured.init.headers['x-goog-api-key'], secret);
+      assert.match(captured.url, /\/models\/gemini-test:generateContent$/);
+      assert.equal(JSON.stringify(body).includes(secret), false);
+      assert.equal(body.explanation.source, 'template');
+      assert.equal(body.explanation.reason, 'HTTP 401');
+      assert.equal(body.verdict, 'KEEP');
+    },
+  );
+});
+
+test('API validation is strict and returns structured errors', async () => {
+  await withServer({ geminiApiKey: '' }, async (base) => {
+    const noId = await postEvaluation(base, {});
+    assert.equal(noId.status, 400);
+    assert.equal((await noId.json()).error.code, 'BAD_REQUEST');
+
+    const unknown = await postEvaluation(base, { shipmentId: 'not-a-shipment' });
+    assert.equal(unknown.status, 404);
+    assert.equal((await unknown.json()).error.code, 'SHIPMENT_NOT_FOUND');
+
+    const getEvaluate = await fetch(`${base}/api/evaluate`);
+    assert.equal(getEvaluate.status, 405);
+    assert.equal(getEvaluate.headers.get('allow'), 'POST');
+
+    const badJson = await fetch(`${base}/api/evaluate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{',
+    });
+    assert.equal(badJson.status, 400);
+
+    const oversized = await postEvaluation(base, {
+      shipmentId: 'clean-vaccine',
+      padding: 'x'.repeat(20_000),
+    });
+    assert.equal(oversized.status, 413);
+
+    const unknownApi = await fetch(`${base}/api/not-real`);
+    assert.equal(unknownApi.status, 404);
+    assert.equal((await unknownApi.json()).error.code, 'NOT_FOUND');
+
+    const postStatic = await fetch(`${base}/`, { method: 'POST' });
+    assert.equal(postStatic.status, 405);
+    assert.equal(postStatic.headers.get('allow'), 'GET, HEAD');
+  });
+});
+
+test('the Wellknown route is optional, cached, and failure-tolerant', async () => {
+  let calls = 0;
+  const payload = {
+    total: 1,
+    results: [
+      {
+        id: 'record-1',
+        handle: 'sensor-co',
+        name: 'Sensor Co MCP',
+        kind: 'mcp-server',
+        summary: 'Temperature sensor monitoring.',
+        status: 'healthy',
+        protocols: ['mcp'],
+        primaryEndpointUrl: 'https://sensors.example.com/mcp',
+        claimVerified: true,
+      },
+    ],
+  };
+
+  await withServer(
+    {
+      geminiApiKey: '',
+      wellknownFetchImpl: async () => {
+        calls += 1;
+        return new Response(JSON.stringify(payload), { status: 200 });
+      },
+    },
+    async (base) => {
+      const first = await fetch(`${base}/api/wellknown/related`);
+      assert.equal(first.status, 200);
+      const body = await first.json();
+      assert.equal(body.ok, true);
+      assert.equal(body.source, 'wellknown.network');
+      assert.equal(body.results.length, 1);
+      assert.match(body.note, /never affect a ColdChain Guardian verdict/i);
+      assert.equal(body.results[0].recordUrl, 'https://wellknown.network/agents/sensor-co');
+
+      const second = await fetch(`${base}/api/wellknown/related`);
+      const secondBody = await second.json();
+      assert.equal(secondBody.ok, true);
+      assert.equal(calls, 1);
+
+      const method = await fetch(`${base}/api/wellknown/related`, { method: 'POST' });
+      assert.equal(method.status, 405);
+      assert.equal(method.headers.get('allow'), 'GET');
+    },
+  );
+});
+
+test('a Wellknown outage returns 200 with ok false and does not break the demo', async () => {
+  await withServer(
+    {
+      geminiApiKey: '',
+      wellknownFetchImpl: async () => {
+        throw new Error('network down');
+      },
+    },
+    async (base) => {
+      const response = await fetch(`${base}/api/wellknown/related`);
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.equal(body.ok, false);
+      assert.equal(body.results.length, 0);
+      assert.match(body.error, /unavailable/i);
+      assert.match(body.note, /never affect/i);
+
+      const evaluation = await postEvaluation(base, { shipmentId: 'clean-vaccine' });
+      assert.equal(evaluation.status, 200);
+      assert.equal((await evaluation.json()).verdict, 'KEEP');
+    },
+  );
+});
+
+test('a failed Wellknown lookup is not cached, so a retry can recover', async () => {
+  let calls = 0;
+  const payload = {
+    total: 1,
+    results: [{ id: 'record-1', handle: 'sensor-co', name: 'Sensor Co', protocols: [] }],
+  };
+
+  await withServer(
+    {
+      geminiApiKey: '',
+      wellknownFetchImpl: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('transient outage');
+        return new Response(JSON.stringify(payload), { status: 200 });
+      },
+    },
+    async (base) => {
+      const first = await (await fetch(`${base}/api/wellknown/related`)).json();
+      assert.equal(first.ok, false);
+
+      const second = await (await fetch(`${base}/api/wellknown/related`)).json();
+      assert.equal(second.ok, true);
+      assert.equal(second.results.length, 1);
+      assert.equal(calls, 2);
+
+      const third = await (await fetch(`${base}/api/wellknown/related`)).json();
+      assert.equal(third.ok, true);
+      assert.equal(calls, 2);
+    },
+  );
+});
