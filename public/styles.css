@@ -2043,3 +2043,53 @@ details summary:focus-visible {
   color: #744500;
   font-weight: 700;
 }
+
+/* Profile editor */
+.profile-editor-section {
+  border-top: 1px solid var(--line);
+  padding-top: 36px;
+}
+
+.profile-editor {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 14px 16px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.profile-target-field {
+  grid-column: 1 / -1;
+}
+
+.profile-editor .field input {
+  width: 100%;
+}
+
+.profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  grid-column: 1 / -1;
+  padding-top: 4px;
+}
+
+.profile-actions .intake-status {
+  flex: 1 1 260px;
+}
+
+.report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.report-actions .btn {
+  min-height: 36px;
+  padding: 8px 14px;
+  font-size: 12.5px;
+}

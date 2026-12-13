@@ -1,4 +1,14 @@
 import { keyEvidenceText, sortReportsBySeverity, summarizeReports } from './batch.js';
+import {
+  buildPrintableReportHtml,
+  evidencePackJson,
+  reportFilename,
+} from './report.js';
+import {
+  PROFILE_EDITOR_FIELDS,
+  buildEditedProfile,
+  profileInputValues,
+} from './profile-editor.js';
 
 const VERDICT_CLASS = {
     KEEP: 'v-keep',
@@ -24,16 +34,30 @@ const VERDICT_CLASS = {
     batchSection: document.getElementById('batch-section'),
     batchSummary: document.getElementById('batch-summary'),
     batchRows: document.getElementById('batch-rows'),
+    profileForm: document.getElementById('profile-form'),
+    profileTarget: document.getElementById('profile-target'),
+    profileReset: document.getElementById('profile-reset'),
+    profileStatus: document.getElementById('profile-status'),
+    profileInputs: {
+      allowedMinC: document.getElementById('profile-min'),
+      allowedMaxC: document.getElementById('profile-max'),
+      maxExcursionMinutes: document.getElementById('profile-excursion'),
+      discardExcursionMinutes: document.getElementById('profile-discard-time'),
+      discardPeakC: document.getElementById('profile-discard-peak'),
+    },
   };
 
   const state = {
     shipments: [],
     uploads: new Map(),
     reports: new Map(),
+    profiles: new Map(),
+    editedProfiles: new Map(),
     activeId: null,
     running: new Set(),
     batchRunning: false,
     csvBusy: false,
+    profileTimer: null,
   };
 
   const emptyStateMarkup = els.results.innerHTML;
@@ -202,13 +226,14 @@ const VERDICT_CLASS = {
     }
   }
 
-  async function runShipment(id) {
+  async function runShipment(id, options = {}) {
     if (!id || state.running.has(id)) return null;
     const card = findCard(id);
     if (!card) return null;
     const button = card.querySelector('[data-run]');
     const existingError = card.querySelector('.card-error');
     if (existingError) existingError.remove();
+    const profile = options.profile ?? state.editedProfiles.get(id);
 
     state.running.add(id);
     if (button) {
@@ -218,10 +243,13 @@ const VERDICT_CLASS = {
     }
 
     try {
+      const requestBody = { shipmentId: id };
+      if (profile) requestBody.profile = profile;
+      if (options.explanationMode) requestBody.explanationMode = options.explanationMode;
       const response = await fetch('/api/evaluate', {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ shipmentId: id }),
+        body: JSON.stringify(requestBody),
       });
       const data = await parseJsonResponse(response);
       if (!response.ok) {
@@ -297,6 +325,36 @@ const VERDICT_CLASS = {
     state.activeId = id;
     renderResults();
     scrollToResults();
+  }
+
+  function downloadBlob(filename, content, type) {
+    const blob = new Blob([content], { type });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
+  function exportReport(id, kind) {
+    const report = state.reports.get(id);
+    if (!report) return;
+    if (kind === 'html') {
+      downloadBlob(
+        reportFilename(report, 'html'),
+        buildPrintableReportHtml(report),
+        'text/html;charset=utf-8',
+      );
+      return;
+    }
+    downloadBlob(
+      reportFilename(report, 'json'),
+      evidencePackJson(report),
+      'application/json;charset=utf-8',
+    );
   }
 
   function renderResults() {
@@ -866,6 +924,14 @@ const VERDICT_CLASS = {
           <h3>${esc(report.verdict)}</h3>
           <p class="report-rationale">${esc(report.rationale)}</p>
           ${dataBanner}
+          <div class="report-actions">
+            <button class="btn btn-quiet" type="button" data-export="json" data-export-id="${esc(
+              shipment.id,
+            )}">Download evidence JSON</button>
+            <button class="btn btn-quiet" type="button" data-export="html" data-export-id="${esc(
+              shipment.id,
+            )}">Download printable report</button>
+          </div>
         </div>
         <aside class="verdict-panel">
           <span class="verdict-word">VERDICT LOCKED BY RULES</span>
@@ -1005,7 +1071,7 @@ const VERDICT_CLASS = {
       });
     } finally {
       els.wellknownButton.disabled = false;
-      els.wellknownButton.textContent = 'Search Wellknown';
+      els.wellknownButton.textContent = 'Refresh Wellknown';
     }
   }
 
@@ -1025,6 +1091,100 @@ const VERDICT_CLASS = {
     els.csvSubmit.setAttribute('aria-busy', busy ? 'true' : 'false');
   }
 
+  function baseProfileFor(shipment) {
+    return state.profiles.get(shipment?.productProfileId) ?? null;
+  }
+
+  function selectedProfileShipment() {
+    return state.shipments.find((shipment) => shipment.id === els.profileTarget.value) ?? null;
+  }
+
+  function fillProfileInputs(profile) {
+    const values = profileInputValues(profile);
+    for (const field of PROFILE_EDITOR_FIELDS) {
+      const input = els.profileInputs[field.key];
+      if (input) input.value = values[field.key];
+    }
+  }
+
+  function syncProfileTarget() {
+    if (!els.profileTarget || state.shipments.length === 0 || state.profiles.size === 0) return;
+    const previous = els.profileTarget.value;
+    els.profileTarget.innerHTML = state.shipments
+      .map((shipment) => {
+        const profile = baseProfileFor(shipment);
+        return `<option value="${esc(shipment.id)}">${esc(shipment.label)} · ${esc(
+          profile?.name ?? shipment.profileName ?? 'Profile',
+        )}</option>`;
+      })
+      .join('');
+    const targetId = state.shipments.some((shipment) => shipment.id === previous)
+      ? previous
+      : state.shipments[0].id;
+    els.profileTarget.value = targetId;
+    const shipment = selectedProfileShipment();
+    const profile = shipment
+      ? (state.editedProfiles.get(shipment.id) ?? baseProfileFor(shipment))
+      : null;
+    fillProfileInputs(profile);
+  }
+
+  function setProfileStatus(message) {
+    els.profileStatus.textContent = message ?? '';
+  }
+
+  function readProfileEditorValues() {
+    const values = {};
+    for (const field of PROFILE_EDITOR_FIELDS) {
+      values[field.key] = els.profileInputs[field.key]?.value ?? '';
+    }
+    return values;
+  }
+
+  async function applyProfileEdit() {
+    const shipment = selectedProfileShipment();
+    const base = shipment ? baseProfileFor(shipment) : null;
+    if (!shipment || !base) {
+      setProfileStatus('Profiles are still loading. Try again in a moment.');
+      return;
+    }
+    const edited = buildEditedProfile(base, readProfileEditorValues());
+    state.editedProfiles.set(shipment.id, edited);
+    setProfileStatus('Recomputing with the edited profile…');
+    const report = await runShipment(shipment.id, {
+      profile: edited,
+      explanationMode: 'template',
+    });
+    if (!report) {
+      setProfileStatus('Could not recompute this profile. Check the server and try again.');
+      return;
+    }
+    const invalid = (report.dataQuality?.issues ?? []).some(
+      (issue) => issue.code === 'invalid_profile',
+    );
+    setProfileStatus(
+      invalid
+        ? `Invalid profile values — fail-closed to ${report.verdict}. Fix the thresholds to recompute.`
+        : `Live verdict: ${report.verdict} · ${report.confidence}% confidence (edited profile).`,
+    );
+  }
+
+  function resetProfileEdit() {
+    const shipment = selectedProfileShipment();
+    const base = shipment ? baseProfileFor(shipment) : null;
+    if (!shipment || !base) return;
+    state.editedProfiles.delete(shipment.id);
+    fillProfileInputs(base);
+    setProfileStatus('Default profile restored. Recomputing…');
+    if (state.reports.has(shipment.id)) {
+      runShipment(shipment.id).then((report) => {
+        if (report) setProfileStatus(`Default profile verdict: ${report.verdict}.`);
+      });
+    } else {
+      setProfileStatus('Default profile restored. Evaluate the shipment to see the verdict.');
+    }
+  }
+
   async function loadProfiles() {
     try {
       const response = await fetch('/api/profiles', {
@@ -1036,6 +1196,7 @@ const VERDICT_CLASS = {
       }
       const profiles = Array.isArray(data?.profiles) ? data.profiles : [];
       if (profiles.length === 0) throw new Error('No product profiles were returned.');
+      state.profiles = new Map(profiles.map((profile) => [profile.id, profile]));
       els.csvProfile.innerHTML = profiles
         .map(
           (profile) =>
@@ -1047,6 +1208,7 @@ const VERDICT_CLASS = {
       const preferred = profiles.find((profile) => profile.id === 'vaccine-2-8');
       if (preferred) els.csvProfile.value = preferred.id;
       els.csvSubmit.disabled = false;
+      syncProfileTarget();
     } catch (error) {
       els.csvProfile.innerHTML = '<option value="">Profiles unavailable</option>';
       els.csvSubmit.disabled = true;
@@ -1146,6 +1308,7 @@ const VERDICT_CLASS = {
       }
       state.shipments = shipments;
       renderShipmentCards();
+      syncProfileTarget();
       els.runAll.textContent = runAllLabel(false);
       els.runAll.disabled = false;
     } catch (error) {
@@ -1170,6 +1333,11 @@ const VERDICT_CLASS = {
   els.runAll.addEventListener('click', runAllShipments);
 
   els.results.addEventListener('click', (event) => {
+    const exportButton = event.target.closest('[data-export]');
+    if (exportButton) {
+      exportReport(exportButton.dataset.exportId, exportButton.dataset.export);
+      return;
+    }
     const tab = event.target.closest('[data-report-tab]');
     if (!tab) return;
     state.activeId = tab.dataset.reportTab;
@@ -1186,5 +1354,27 @@ const VERDICT_CLASS = {
     if (button) openReport(button.dataset.open);
   });
 
+  els.profileTarget.addEventListener('change', () => {
+    const shipment = selectedProfileShipment();
+    if (!shipment) return;
+    const profile = state.editedProfiles.get(shipment.id) ?? baseProfileFor(shipment);
+    fillProfileInputs(profile);
+    const report = state.reports.get(shipment.id);
+    setProfileStatus(
+      report
+        ? `Showing the ${state.editedProfiles.has(shipment.id) ? 'edited' : 'default'} profile. Last verdict: ${report.verdict}.`
+        : 'Edit a value to recompute the verdict live.',
+    );
+  });
+
+  els.profileForm.addEventListener('input', (event) => {
+    if (!event.target.matches('input[type="number"]')) return;
+    clearTimeout(state.profileTimer);
+    state.profileTimer = setTimeout(applyProfileEdit, 350);
+  });
+
+  els.profileReset.addEventListener('click', resetProfileEdit);
+
   loadShipments();
   loadProfiles();
+  loadWellknown();

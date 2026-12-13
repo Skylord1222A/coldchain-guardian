@@ -48,6 +48,7 @@
                 Evaluate all demo shipments
               </button>
               <a class="btn btn-quiet" href="#intake">Upload a CSV</a>
+              <a class="btn btn-quiet" href="#wellknown">Live Wellknown result</a>
               <a class="btn btn-quiet" href="#how-it-works">How it decides</a>
             </div>
             <p class="demo-note">
@@ -90,6 +91,34 @@
           </div>
           <div id="shipment-grid" class="shipment-grid" aria-live="polite">
             <p class="loading">Loading built-in shipments…</p>
+          </div>
+        </section>
+
+        <section class="section wellknown-section" id="wellknown">
+          <div class="split-copy">
+            <p class="eyebrow">LIVE · OPTIONAL · BEST USE OF WELLKNOWN</p>
+            <h2>Discover related MCP tools</h2>
+            <p>
+              This read-only path calls Wellknown's documented anonymous search API for
+              temperature-sensor monitoring tools. It auto-loads a live result when the network is
+              available, fails gracefully offline, and is never used to compute a verdict.
+            </p>
+          </div>
+          <div class="wellknown-panel">
+            <div class="wellknown-actions">
+              <button class="btn btn-secondary" id="wellknown-button" type="button">
+                Refresh Wellknown
+              </button>
+              <a
+                class="text-link"
+                href="https://wellknown.network/docs/api"
+                target="_blank"
+                rel="noreferrer"
+              >API docs</a>
+            </div>
+            <div id="wellknown-results" class="wellknown-results" aria-live="polite">
+              <p class="wellknown-idle">Loading a read-only live result… offline fallback is automatic.</p>
+            </div>
           </div>
         </section>
 
@@ -160,6 +189,53 @@
           </div>
         </section>
 
+        <section class="section profile-editor-section" id="profile-editor">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">PROFILE EDITOR · SAME RULES</p>
+              <h2>Adjust a profile, watch the verdict recompute</h2>
+            </div>
+            <p class="section-note">
+              Built-in shipments only; uploads use the profile selected above. Values are passed to
+              the same deterministic engine. Invalid thresholds fail closed to NEEDS REVIEW.
+            </p>
+          </div>
+          <form class="profile-editor" id="profile-form" novalidate>
+            <label class="field profile-target-field">
+              <span>Shipment</span>
+              <select id="profile-target"></select>
+            </label>
+            <label class="field">
+              <span>Allowed min °C</span>
+              <input id="profile-min" type="number" step="0.1" inputmode="decimal" />
+            </label>
+            <label class="field">
+              <span>Allowed max °C</span>
+              <input id="profile-max" type="number" step="0.1" inputmode="decimal" />
+            </label>
+            <label class="field">
+              <span>Excursion allowance (min)</span>
+              <input id="profile-excursion" type="number" step="1" inputmode="numeric" />
+            </label>
+            <label class="field">
+              <span>Discard after (min)</span>
+              <input id="profile-discard-time" type="number" step="1" inputmode="numeric" />
+            </label>
+            <label class="field">
+              <span>Discard peak °C</span>
+              <input id="profile-discard-peak" type="number" step="0.1" inputmode="decimal" />
+            </label>
+            <div class="profile-actions">
+              <button class="btn btn-quiet" id="profile-reset" type="button">
+                Reset to profile default
+              </button>
+              <span class="intake-status" id="profile-status" role="status" aria-live="polite">
+                Evaluate a shipment, then edit a value to recompute live.
+              </span>
+            </div>
+          </form>
+        </section>
+
         <section class="section" id="results-section">
           <div class="section-head">
             <div>
@@ -167,7 +243,8 @@
               <h2>Verdict and evidence</h2>
             </div>
             <p class="section-note">
-              Readable in 30 seconds. Every report includes the full machine-readable JSON.
+              Readable in 30 seconds. Every report includes the full machine-readable JSON, plus
+              one-click evidence-pack and printable-report exports.
             </p>
           </div>
           <div id="results" class="results" aria-live="polite">
@@ -180,7 +257,7 @@
               </span>
               <h3>No report yet</h3>
               <p>
-                Run all three shipments or choose one above. The verdict is computed by code before
+                Run all four demo shipments or choose one above. The verdict is computed by code before
                 any AI explanation is requested.
               </p>
             </div>
@@ -252,34 +329,6 @@
               </div>
             </li>
           </ol>
-        </section>
-
-        <section class="section wellknown-section">
-          <div class="split-copy">
-            <p class="eyebrow">OPTIONAL · BEST USE OF WELLKNOWN</p>
-            <h2>Discover related MCP tools</h2>
-            <p>
-              This read-only path calls Wellknown's documented anonymous search API for
-              temperature-sensor monitoring tools. It is optional, fails gracefully, and is never
-              used to compute a verdict.
-            </p>
-          </div>
-          <div class="wellknown-panel">
-            <div class="wellknown-actions">
-              <button class="btn btn-secondary" id="wellknown-button" type="button">
-                Search Wellknown
-              </button>
-              <a
-                class="text-link"
-                href="https://wellknown.network/docs/api"
-                target="_blank"
-                rel="noreferrer"
-              >API docs</a>
-            </div>
-            <div id="wellknown-results" class="wellknown-results" aria-live="polite">
-              <p class="wellknown-idle">Optional external discovery. The core demo works offline.</p>
-            </div>
-          </div>
         </section>
       </main>
 

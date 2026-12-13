@@ -3,8 +3,14 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { evaluateShipment, ENGINE_VERSION } from './lib/rules.js';
-import { explainReport } from './lib/explanation.js';
+import { buildTemplateExplanation, explainReport } from './lib/explanation.js';
 import { CsvError, parseReadingsCsv } from './lib/csv.js';
+import {
+  TOOL_DEFINITION,
+  ToolInputError,
+  evaluateToolInput,
+  mergeProfile,
+} from './lib/tool.js';
 import {
   searchRelatedTools,
   WELLKNOWN_DOCS_URL,
@@ -141,6 +147,15 @@ function buildUploadedShipment(readings, profile, sequence) {
     dataLabel: 'UPLOADED LOGGER DATA',
     readings,
     kind: 'upload',
+  };
+}
+
+function previewExplanation(report) {
+  return {
+    source: 'template',
+    label: 'Deterministic template (profile preview; no AI call)',
+    text: buildTemplateExplanation(report),
+    model: null,
   };
 }
 
@@ -288,6 +303,51 @@ function createRequestHandler(options) {
       return;
     }
 
+    if (pathname === '/api/tool/evaluate_shipment') {
+      if (req.method === 'GET') {
+        sendJson(res, 200, { tool: TOOL_DEFINITION });
+        return;
+      }
+      if (req.method !== 'POST') {
+        res.setHeader('Allow', 'GET, POST');
+        sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET for the tool definition or POST to evaluate.');
+        return;
+      }
+
+      let body;
+      try {
+        body = await readJsonBody(req, CSV_BODY_LIMIT_BYTES);
+      } catch (error) {
+        sendError(res, error.status ?? 400, 'BAD_REQUEST', error.message);
+        return;
+      }
+
+      let result;
+      try {
+        result = evaluateToolInput(body);
+      } catch (error) {
+        if (error instanceof CsvError) {
+          sendJson(res, 400, {
+            error: {
+              code: 'BAD_CSV',
+              message: error.message,
+              csvCode: error.code,
+              row: error.row,
+            },
+          });
+          return;
+        }
+        if (error instanceof ToolInputError) {
+          sendError(res, 400, error.code, error.message);
+          return;
+        }
+        throw error;
+      }
+
+      sendJson(res, 200, result);
+      return;
+    }
+
     if (pathname === '/api/evaluate') {
       if (req.method !== 'POST') {
         res.setHeader('Allow', 'POST');
@@ -315,13 +375,21 @@ function createRequestHandler(options) {
         return;
       }
 
-      const profile = profiles[shipment.productProfileId];
+      const baseProfile = profiles[shipment.productProfileId];
+      const hasProfileOverride =
+        body?.profile && typeof body.profile === 'object' && !Array.isArray(body.profile);
+      const profile = hasProfileOverride
+        ? mergeProfile(baseProfile, body.profile)
+        : baseProfile;
       const report = evaluateShipment(shipment, profile);
-      const explanation = await explainReport(report, {
-        apiKey: geminiApiKey,
-        model: geminiModel,
-        fetchImpl: explanationFetchImpl,
-      });
+      const explanation =
+        body?.explanationMode === 'template'
+          ? previewExplanation(report)
+          : await explainReport(report, {
+              apiKey: geminiApiKey,
+              model: geminiModel,
+              fetchImpl: explanationFetchImpl,
+            });
 
       sendJson(res, 200, { ...report, explanation });
       return;

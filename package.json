@@ -9,6 +9,7 @@
     "dev": "node --watch server.js",
     "test": "node --test",
     "evaluate": "node scripts/evaluate.js",
+    "tool:evaluate": "node scripts/evaluate-shipment.js",
     "build:docs": "node scripts/build-docs.js"
   },
   "engines": {

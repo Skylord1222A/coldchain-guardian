@@ -231,6 +231,7 @@ export function listProfileSummaries() {
     discardPeakC: profile.discardPeakC,
     freezeThresholdC: profile.freezeThresholdC,
     maxFreezeMinutes: profile.maxFreezeMinutes,
+    discardFreezeMinutes: profile.discardFreezeMinutes,
     maxGapMinutes: profile.maxGapMinutes,
     expectedIntervalMinutes: profile.expectedIntervalMinutes,
   }));

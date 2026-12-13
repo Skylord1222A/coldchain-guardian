@@ -1,0 +1,69 @@
+{
+  "name": "evaluate_shipment",
+  "title": "Evaluate a cold-chain shipment",
+  "description": "Run the deterministic ColdChain Guardian rules over timestamped logger readings and return a fail-closed verdict (KEEP, QUARANTINE, DISCARD, or NEEDS REVIEW) with confidence, evidence, excursion metrics, and data-quality details. Never returns KEEP when logger data is missing, malformed, or unverifiable. This tool does not call an AI model and never changes a verdict based on external services.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "profileId": {
+        "type": "string",
+        "enum": ["vaccine-2-8", "insulin-2-8", "chilled-food-0-4"],
+        "description": "Built-in product profile to use as the baseline. Provide profile overrides separately if needed."
+      },
+      "profile": {
+        "type": "object",
+        "description": "Product profile values. When profileId is set, only supplied fields override it. Without profileId, a complete profile is required: allowedMinC, allowedMaxC, maxExcursionMinutes, discardExcursionMinutes, discardPeakC, freezeThresholdC, maxFreezeMinutes, discardFreezeMinutes, maxGapMinutes, expectedIntervalMinutes. Invalid values fail closed to NEEDS REVIEW.",
+        "properties": {
+          "allowedMinC": { "type": "number" },
+          "allowedMaxC": { "type": "number" },
+          "maxExcursionMinutes": { "type": "number" },
+          "discardExcursionMinutes": { "type": "number" },
+          "discardPeakC": { "type": "number" },
+          "freezeThresholdC": { "type": "number" },
+          "maxFreezeMinutes": { "type": "number" },
+          "discardFreezeMinutes": { "type": "number" },
+          "maxGapMinutes": { "type": "number" },
+          "expectedIntervalMinutes": { "type": "number" }
+        }
+      },
+      "readings": {
+        "type": "array",
+        "description": "Logger readings. Use either readings or csvText, not both. Missing or non-numeric values are treated as sensor faults by the rules.",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "t": { "type": "string", "description": "ISO 8601 timestamp with a timezone." },
+            "tempC": { "type": "number" },
+            "fault": { "type": "boolean" }
+          },
+          "required": ["t", "tempC"]
+        }
+      },
+      "csvText": {
+        "type": "string",
+        "description": "Logger CSV with timestamp and tempC columns. Timestamps must be ISO 8601 with a timezone. Malformed CSV is rejected with an error and no verdict."
+      },
+      "expectedStart": {
+        "type": "string",
+        "description": "Optional expected shipment window start (ISO 8601). Defaults to the earliest usable reading."
+      },
+      "expectedEnd": {
+        "type": "string",
+        "description": "Optional expected shipment window end (ISO 8601). Defaults to the latest usable reading."
+      },
+      "label": {
+        "type": "string",
+        "description": "Optional human-readable shipment label used in the result."
+      }
+    },
+    "anyOf": [{ "required": ["readings"] }, { "required": ["csvText"] }]
+  },
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  }
+}

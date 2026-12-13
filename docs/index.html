@@ -53,6 +53,7 @@
                 Evaluate all demo shipments
               </button>
               <a class="btn btn-quiet" href="#intake">Upload a CSV</a>
+              <a class="btn btn-quiet" href="#profile-editor">Edit a profile</a>
               <a class="btn btn-quiet" href="#how-it-works">How it decides</a>
             </div>
             <p class="demo-note">
@@ -67,6 +68,8 @@
                 time. Live demo:
                 <a href="https://skylord1222a.github.io/coldchain-guardian/">skylord1222a.github.io/coldchain-guardian</a>
                 (served by GitHub Pages from <code>main</code> / <code>docs</code>).
+                Wellknown discovery and the MCP tool API are server-demo features; this static page
+                never calls the network.
               </span>
             </p>
           </div>
@@ -172,6 +175,54 @@
           </div>
         </section>
 
+        <section class="section profile-editor-section" id="profile-editor">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">PROFILE EDITOR · SAME RULES</p>
+              <h2>Adjust a profile, watch the verdict recompute</h2>
+            </div>
+            <p class="section-note">
+              Runs entirely in this browser tab with the shared rules module. Built-in shipments
+              only; uploads use the profile selected above. Invalid thresholds fail closed to NEEDS
+              REVIEW.
+            </p>
+          </div>
+          <form class="profile-editor" id="profile-form" novalidate>
+            <label class="field profile-target-field">
+              <span>Shipment</span>
+              <select id="profile-target"></select>
+            </label>
+            <label class="field">
+              <span>Allowed min °C</span>
+              <input id="profile-min" type="number" step="0.1" inputmode="decimal" />
+            </label>
+            <label class="field">
+              <span>Allowed max °C</span>
+              <input id="profile-max" type="number" step="0.1" inputmode="decimal" />
+            </label>
+            <label class="field">
+              <span>Excursion allowance (min)</span>
+              <input id="profile-excursion" type="number" step="1" inputmode="numeric" />
+            </label>
+            <label class="field">
+              <span>Discard after (min)</span>
+              <input id="profile-discard-time" type="number" step="1" inputmode="numeric" />
+            </label>
+            <label class="field">
+              <span>Discard peak °C</span>
+              <input id="profile-discard-peak" type="number" step="0.1" inputmode="decimal" />
+            </label>
+            <div class="profile-actions">
+              <button class="btn btn-quiet" id="profile-reset" type="button">
+                Reset to profile default
+              </button>
+              <span class="intake-status" id="profile-status" role="status" aria-live="polite">
+                Evaluate a shipment, then edit a value to recompute live.
+              </span>
+            </div>
+          </form>
+        </section>
+
         <section class="section" id="results-section">
           <div class="section-head">
             <div>
@@ -179,7 +230,8 @@
               <h2>Verdict and evidence</h2>
             </div>
             <p class="section-note">
-              Readable in 30 seconds. Every report includes the machine-readable JSON.
+              Readable in 30 seconds. Every report includes the machine-readable JSON, plus
+              one-click evidence-pack and printable-report exports created locally.
             </p>
           </div>
           <div id="results" class="results" aria-live="polite">

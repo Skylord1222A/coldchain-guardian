@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAppServer } from '../server.js';
+import { readingsToCsv } from '../lib/csv.js';
+import { shipmentsById } from '../data/fixtures.js';
 
 async function withServer(options, run) {
   const server = createAppServer(options);
@@ -419,4 +421,147 @@ test('malformed CSV input fails closed with a clear error and never a verdict', 
     assert.equal(getRoute.status, 405);
     assert.equal(getRoute.headers.get('allow'), 'POST');
   });
+});
+
+async function postTool(base, body) {
+  return fetch(`${base}/api/tool/evaluate_shipment`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+test('the evaluate_shipment tool is discoverable and evaluates readings or CSV', async () => {
+  await withServer({ geminiApiKey: '' }, async (base) => {
+    const definition = await fetch(`${base}/api/tool/evaluate_shipment`);
+    assert.equal(definition.status, 200);
+    const definitionBody = await definition.json();
+    assert.equal(definitionBody.tool.name, 'evaluate_shipment');
+    assert.equal(definitionBody.tool.annotations.readOnlyHint, true);
+
+    const readingsResponse = await postTool(base, {
+      profileId: 'vaccine-2-8',
+      readings: shipmentsById['clean-vaccine'].readings,
+    });
+    assert.equal(readingsResponse.status, 200);
+    const readingsBody = await readingsResponse.json();
+    assert.equal(readingsBody.tool, 'evaluate_shipment');
+    assert.equal(readingsBody.verdict, 'KEEP');
+    assert.equal(readingsBody.confidence, 100);
+    assert.equal(readingsBody.dataLabel, 'UPLOADED LOGGER DATA');
+    assert.ok(readingsBody.evidence.length > 0);
+    assert.equal('explanation' in readingsBody, false);
+
+    const csvResponse = await postTool(base, {
+      profileId: 'insulin-2-8',
+      csvText: readingsToCsv(shipmentsById['excursion-insulin'].readings),
+    });
+    assert.equal(csvResponse.status, 200);
+    const csvBody = await csvResponse.json();
+    assert.equal(csvBody.verdict, 'QUARANTINE');
+    assert.equal(csvBody.excursion.totalMinutes, 180);
+
+    const invalidProfile = await postTool(base, {
+      profileId: 'vaccine-2-8',
+      profile: { allowedMinC: 9 },
+      readings: shipmentsById['clean-vaccine'].readings,
+    });
+    assert.equal(invalidProfile.status, 200);
+    const invalidBody = await invalidProfile.json();
+    assert.equal(invalidBody.verdict, 'NEEDS REVIEW');
+    assert.equal(invalidBody.confidence, 0);
+    assert.ok(
+      invalidBody.dataQuality.issues.some((issue) => issue.code === 'invalid_profile'),
+    );
+
+    const badCsv = await postTool(base, {
+      profileId: 'vaccine-2-8',
+      csvText: 'timestamp,tempC\n2026-12-08T00:00:00,4.1',
+    });
+    assert.equal(badCsv.status, 400);
+    const badCsvBody = await badCsv.json();
+    assert.equal(badCsvBody.error.code, 'BAD_CSV');
+    assert.equal('verdict' in badCsvBody, false);
+
+    const ambiguous = await postTool(base, {
+      profileId: 'vaccine-2-8',
+      readings: [],
+      csvText: 'timestamp,tempC\n2026-12-08T00:00:00Z,4.1',
+    });
+    assert.equal(ambiguous.status, 400);
+    assert.equal((await ambiguous.json()).error.code, 'TOOL_INPUT');
+
+    const method = await fetch(`${base}/api/tool/evaluate_shipment`, { method: 'PUT' });
+    assert.equal(method.status, 405);
+    assert.equal(method.headers.get('allow'), 'GET, POST');
+  });
+});
+
+test('custom profile overrides recompute through the same rules and fail closed when invalid', async () => {
+  await withServer({ geminiApiKey: '' }, async (base) => {
+    const baseReport = await (
+      await postEvaluation(base, { shipmentId: 'excursion-insulin' })
+    ).json();
+    assert.equal(baseReport.verdict, 'QUARANTINE');
+
+    const edited = await (
+      await postEvaluation(base, {
+        shipmentId: 'excursion-insulin',
+        profile: {
+          maxExcursionMinutes: 300,
+          discardExcursionMinutes: 400,
+          name: 'Insulin cold chain (edited)',
+        },
+      })
+    ).json();
+    assert.equal(edited.verdict, 'KEEP');
+    assert.equal(edited.confidence, 100);
+    assert.equal(edited.profile.maxExcursionMinutes, 300);
+    assert.equal(edited.profile.name, 'Insulin cold chain (edited)');
+
+    const invalid = await (
+      await postEvaluation(base, {
+        shipmentId: 'excursion-insulin',
+        profile: { allowedMinC: 9 },
+      })
+    ).json();
+    assert.equal(invalid.verdict, 'NEEDS REVIEW');
+    assert.equal(invalid.confidence, 0);
+    assert.ok(invalid.dataQuality.issues.some((issue) => issue.code === 'invalid_profile'));
+
+    const after = await (
+      await postEvaluation(base, { shipmentId: 'excursion-insulin' })
+    ).json();
+    assert.equal(after.verdict, 'QUARANTINE');
+    assert.equal(after.profile.maxExcursionMinutes, 30);
+  });
+});
+
+test('profile previews use the deterministic template and never call Gemini', async () => {
+  const secret = 'unit-test-preview-key-not-real';
+  let calls = 0;
+
+  await withServer(
+    {
+      geminiApiKey: secret,
+      explanationFetchImpl: async () => {
+        calls += 1;
+        throw new Error('preview must not call Gemini');
+      },
+    },
+    async (base) => {
+      const response = await postEvaluation(base, {
+        shipmentId: 'clean-vaccine',
+        profile: { allowedMaxC: 9 },
+        explanationMode: 'template',
+      });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.equal(calls, 0);
+      assert.equal(body.verdict, 'KEEP');
+      assert.equal(body.explanation.source, 'template');
+      assert.match(body.explanation.label, /profile preview/i);
+      assert.equal(JSON.stringify(body).includes(secret), false);
+    },
+  );
 });

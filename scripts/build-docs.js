@@ -15,6 +15,8 @@ const COPIES = [
   ['lib/explanation.js', 'explanation.js'],
   ['data/fixtures.js', 'fixtures.js'],
   ['public/batch.js', 'batch.js'],
+  ['public/report.js', 'report.js'],
+  ['public/profile-editor.js', 'profile-editor.js'],
   ['public/styles.css', 'styles.css'],
   ['public/favicon.svg', 'favicon.svg'],
 ];

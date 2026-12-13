@@ -12,8 +12,9 @@ Requires Node.js 20 or newer. No dependencies to install.
 
 ```bash
 npm start          # http://127.0.0.1:4780  (PORT env var overrides)
-npm test           # 51 tests, node:test
+npm test           # 70 tests, node:test
 npm run evaluate   # deterministic CLI report (add -- --json for full JSON)
+npm run tool:evaluate -- --input payload.json   # agent tool CLI (or pipe JSON on stdin)
 npm run build:docs # regenerate docs/ static GitHub Pages build
 ```
 
@@ -59,6 +60,65 @@ Three sample files matching the demo shipments are downloadable from the UI or `
 
 After any evaluations, the batch view sorts every loaded shipment most severe first: **DISCARD → QUARANTINE → NEEDS REVIEW → KEEP**, with confidence and label tie-breaks, verdict counts, and a one-line key evidence summary per row. It contains no invented financial or monetary values.
 
+## Call it as an agent tool (`evaluate_shipment`)
+
+Another AI agent can call ColdChain Guardian as a tool. The MCP-style definition lives at [`mcp/evaluate_shipment.tool.json`](mcp/evaluate_shipment.tool.json) and is served verbatim by the Node demo:
+
+- `GET /api/tool/evaluate_shipment` — tool definition (name, description, JSON Schema input/output, read-only annotation).
+- `POST /api/tool/evaluate_shipment` — takes one input object and returns the full verdict report.
+- CLI — `node scripts/evaluate-shipment.js --input payload.json` (or `npm run tool:evaluate`) reads JSON from a file or stdin.
+
+Input: supply **exactly one** of `readings` (`[{ "t": "...", "tempC": 4.1 }]`) or `csvText`, plus either a built-in `profileId` or an inline `profile` object whose fields override the built-in profile. Optional `label`, `expectedStart`, and `expectedEnd`. The response adds `tool`, `toolVersion`, and `engineVersion` to the normal report.
+
+Worked example (real output from this repository):
+
+```bash
+cat > /tmp/payload.json <<'JSON'
+{
+  "profileId": "vaccine-2-8",
+  "label": "README example shipment",
+  "csvText": "timestamp,tempC\n2026-12-08T00:00:00Z,4.1\n2026-12-08T00:30:00Z,4.4\n2026-12-08T01:00:00Z,5.0"
+}
+JSON
+node scripts/evaluate-shipment.js --input /tmp/payload.json
+```
+
+```json
+{
+  "tool": "evaluate_shipment",
+  "toolVersion": "1.0.0",
+  "engineVersion": "1.0.0",
+  "dataMode": "upload",
+  "dataLabel": "UPLOADED LOGGER DATA",
+  "verdict": "KEEP",
+  "confidence": 100,
+  "rationale": "All 3 usable readings stayed within 2–8°C, with no gaps, sensor faults, or missing coverage.",
+  "recommendedNextStep": "Release the shipment. Retain the logger file and this report in the quality record.",
+  "excursion": { "totalMinutes": 0, "highMinutes": 0, "lowMinutes": 0, "freezeMinutes": 0, "peakC": 5, "minC": 4.1 },
+  "dataQuality": { "ok": true, "issues": [], "readingCount": 3, "expectedReadingCount": 3, "gapMinutes": 0, "duplicateCount": 0, "faults": 0 }
+}
+```
+
+The real response also includes the resolved profile, full evidence list, coverage window, and normalized readings. Malformed CSV returns `400 BAD_CSV` with `csvCode` and `row`; the CLI prints that error as JSON on stderr and exits 2 — **no verdict is produced**. An invalid profile (for example min ≥ max, or an allowance above the discard threshold) does not throw; it fails closed to **NEEDS REVIEW** with confidence 0 and an `invalid_profile` issue.
+
+## Downloadable verdict reports
+
+Every evaluated shipment in the server UI has two one-click exports, both generated locally in the browser:
+
+- **Download evidence JSON** — a self-contained pack with schema `coldchain-guardian/evidence-pack/v1`, a generation timestamp, tool identity/engine version, and the full verdict report. Suitable for an audit trail or another agent.
+- **Download printable report** — a standalone HTML document with inline print CSS and no scripts or external requests; use the browser's print dialog to save as PDF. It includes the verdict, confidence, rationale, next step, metadata, excursion summary, evidence list, and the simulated/uploaded data disclaimer.
+
+The static GitHub Pages demo offers the same two exports using `docs/report.js` and the browser Blob API. Filenames are derived from the shipment identifier and sanitized.
+
+## Profile editor (same rules, live recompute)
+
+The UI includes a profile editor: choose a built-in shipment, then adjust allowed min/max °C, excursion allowance, discard-after minutes, or discard peak °C. Inputs start at the shipment's current profile values; each edit recomputes the verdict with the **same rules module** (debounced), and a reset button restores the defaults.
+
+- Server UI: `POST /api/evaluate` with a `profile` override and `explanationMode: "template"`, so live edits never call Gemini.
+- Static demo: evaluated entirely in the browser with `docs/rules.js`.
+- Invalid edits — blank, min ≥ max, or an excursion allowance above the discard threshold — fail closed to **NEEDS REVIEW** (confidence 0, `invalid_profile`) instead of being silently accepted.
+- The editor covers built-in shipments; uploaded CSVs use the profile selected in the intake form.
+
 ## How it decides
 
 All rules live in deterministic code (`lib/rules.js`); the LLM never computes them.
@@ -92,28 +152,47 @@ lib/rules.js           deterministic evaluation engine (verdict, confidence, exc
 lib/csv.js             strict logger CSV parser/serializer with row-numbered errors
 lib/explanation.js     Gemini generateContent call + deterministic template fallback
 lib/wellknown.js       optional Wellknown discovery client (read-only, timeboxed)
+lib/tool.js            evaluate_shipment tool definition, profile merge, input validation
 data/fixtures.js       simulated shipments + product profiles
+mcp/evaluate_shipment.tool.json   MCP-style tool definition served to agents
 public/index.html      single-page UI
 public/app.js          fetch/render logic, CSV intake, batch table, SVG timeline, tabbed reports
 public/batch.js        severity sorting, summary counts, key evidence text
+public/report.js       evidence-pack JSON + printable HTML report builders
+public/profile-editor.js  editable profile fields and fail-closed profile builder
 public/styles.css      visual system
 docs/                  generated static GitHub Pages demo (same rules, browser-only)
 scripts/build-docs.js  copies shared modules, samples, and styles into docs/
 scripts/evaluate.js    CLI report over the built-in fixtures
-test/*.test.js         node:test suites (engine, CSV, batch, explanation, Wellknown, server, docs build)
+scripts/evaluate-shipment.js   agent tool CLI (file or stdin JSON)
+test/*.test.js         node:test suites (engine, CSV, batch, explanation, Wellknown, tool, reports, profile editor, server, docs build)
 ```
 
-API: `GET /api/health`, `GET /api/shipments`, `GET /api/profiles`, `POST /api/evaluate` (`{"shipmentId":"..."}`), `POST /api/evaluate-csv` (`{"profileId":"...","csvText":"..."}`), `GET /api/wellknown/related`, plus `/samples/*.csv`. Errors are structured JSON with proper status codes (400/404/405/413).
+API: `GET /api/health`, `GET /api/shipments`, `GET /api/profiles`, `POST /api/evaluate` (`{"shipmentId":"..."}`, optional `profile` and `explanationMode`), `POST /api/evaluate-csv` (`{"profileId":"...","csvText":"..."}`), `GET|POST /api/tool/evaluate_shipment`, `GET /api/wellknown/related`, plus `/samples/*.csv`. Errors are structured JSON with proper status codes (400/404/405/413).
 
 ## Static GitHub Pages demo
 
-`docs/` is a fully static build: no server, no Gemini key, no network calls for verdicts. The build script copies `lib/rules.js`, `lib/csv.js`, `lib/explanation.js`, `data/fixtures.js`, and `public/batch.js` byte-identically, generates the sample CSVs, and writes `.nojekyll`. It is labelled **STATIC GITHUB PAGES BUILD**, **STATIC DEMO · NO SERVER**, and **SAME RULES MODULE** in the UI.
+`docs/` is a fully static build: no server, no Gemini key, no network calls for verdicts. The build script copies `lib/rules.js`, `lib/csv.js`, `lib/explanation.js`, `data/fixtures.js`, `public/batch.js`, `public/report.js`, `public/profile-editor.js`, and the styles/favicon byte-identically, generates the sample CSVs, and writes `.nojekyll`. It is labelled **STATIC GITHUB PAGES BUILD**, **STATIC DEMO · NO SERVER**, and **SAME RULES MODULE** in the UI.
+
+In the static demo these work browser-only: all four verdicts, batch triage, CSV upload/paste, the profile editor with live recompute, and both report exports (Blob download). These are **server-only** and deliberately absent from the static page: the `evaluate_shipment` HTTP tool, Wellknown discovery, and Gemini explanations. The page says so explicitly and makes no network calls.
 
 Live demo: **https://skylord1222a.github.io/coldchain-guardian/** (served by GitHub Pages from `main` / `/docs`).
 
 ## Optional: Best Use of Wellknown
 
-The UI includes a clearly optional, read-only discovery panel that calls Wellknown's documented anonymous search API (`https://wellknown.network/api/v1/search`, docs at `https://wellknown.network/docs/api`) for temperature-sensor monitoring MCP tools. It is never used to compute a verdict, works without any credentials, times out gracefully, retries on the next click after a failure (only successful responses are cached), and the core demo is fully functional offline. It is included as a genuine, documented integration rather than a contrived dependency.
+The UI includes a read-only discovery panel that calls Wellknown's documented anonymous search API (`https://wellknown.network/api/v1/search`, docs at `https://wellknown.network/docs/api`) for temperature-sensor monitoring MCP tools. The panel now loads a result automatically on page start (with a **Refresh Wellknown** button) and renders it inline; if the API is unreachable it shows a clear unavailable message and the demo continues normally. A failure is not cached, so the next refresh can recover. It is never used to compute a verdict, needs no credentials, and the core demo is fully functional offline.
+
+**Verified live:** on 2026-12-13, `GET /api/wellknown/related` returned `ok: true`, `total: 728`, and 5 normalized records for the query `temperature sensor monitoring`, all `kind: mcp_server` with `status: live` and protocol `mcp`:
+
+| Record | Handle | Last observed (UTC) | Claim verified |
+| --- | --- | --- | --- |
+| Exit1 Uptime Monitoring | `exit1-uptime-monitoring` | 2026-12-12 14:25 | no |
+| PingZen Uptime Monitoring | `pingzen-uptime-monitoring` | 2026-12-12 20:27 | no |
+| Release Monitoring | `release-monitoring` | 2026-12-12 12:26 | no |
+| agentcheck MCP server | `agentcheck` | 2026-12-13 00:24 | yes |
+| Uk Flood Monitoring | `uk-flood-monitoring` | 2026-12-12 07:40 | no |
+
+The panel renders these fields inline (name, handle, kind, summary, status, protocols, primary endpoint, last-observed time, claim-verified flag, record link). This is discovery metadata only and **never affects a verdict**. If the API is unreachable, the panel shows a clear unavailable message and the demo continues. The server endpoint is `GET /api/wellknown/related`; the static GitHub Pages demo omits this panel because it makes no network calls.
 
 ## Gemini explanation layer
 
@@ -121,7 +200,7 @@ If `GEMINI_API_KEY` is set, `lib/explanation.js` sends the already-computed verd
 
 ## Tests
 
-`npm test` runs 51 tests with the built-in `node:test` runner: **51 passed / 0 failed, 0 skipped**. Coverage includes the four demo verdicts, six fail-closed data-quality variants, freeze and discard rules, discard-overrides-gap behavior, invalid profiles, KEEP invariants, determinism and input immutability, CSV parsing success/malformed cases and sample round-trips, batch sorting/summary/evidence, Gemini success/failure/fallback and key-leak checks, Wellknown success/failure/normalization/caching, HTTP behavior (validation, method handling, oversized bodies, static traversal, security headers), and static docs integrity/labels/module parity.
+`npm test` runs 70 tests with the built-in `node:test` runner: **70 passed / 0 failed, 0 skipped** (exit code 0). Coverage includes the four demo verdicts, six fail-closed data-quality variants, freeze and discard rules, discard-overrides-gap behavior, invalid profiles, KEEP invariants, determinism and input immutability, CSV parsing success/malformed cases and sample round-trips, batch sorting/summary/evidence, Gemini success/failure/fallback and key-leak checks, Wellknown success/failure/normalization/caching, the served `evaluate_shipment` tool definition and readings/CSV/invalid/ambiguous inputs, CLI exit codes, evidence-pack and printable-report content including XSS escaping and filename sanitization, profile-editor defaults/live recompute/fail-closed behavior, HTTP behavior (validation, custom profile override, method handling, oversized bodies, static traversal, security headers), and static docs integrity/labels/module parity.
 
 ## Honest limits
 
