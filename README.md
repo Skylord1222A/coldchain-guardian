@@ -109,7 +109,7 @@ API: `GET /api/health`, `GET /api/shipments`, `GET /api/profiles`, `POST /api/ev
 
 `docs/` is a fully static build: no server, no Gemini key, no network calls for verdicts. The build script copies `lib/rules.js`, `lib/csv.js`, `lib/explanation.js`, `data/fixtures.js`, and `public/batch.js` byte-identically, generates the sample CSVs, and writes `.nojekyll`. It is labelled **STATIC GITHUB PAGES BUILD**, **STATIC DEMO · NO SERVER**, and **SAME RULES MODULE** in the UI.
 
-Expected URL: **https://skylord1222a.github.io/coldchain-guardian/** — **pending until GitHub Pages is enabled for `main` / `/docs`**.
+Live demo: **https://skylord1222a.github.io/coldchain-guardian/** (served by GitHub Pages from `main` / `/docs`).
 
 ## Optional: Best Use of Wellknown
 

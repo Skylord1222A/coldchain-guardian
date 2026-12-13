@@ -35,7 +35,8 @@ test('the static demo is clearly labelled and points at the browser modules', as
   assert.match(html, /same deterministic rules module/i);
   assert.match(html, /STATIC DEMO · NO SERVER/);
   assert.match(html, /skylord1222a\.github\.io\/coldchain-guardian/);
-  assert.match(html, /pending Pages enablement/i);
+  assert.match(html, /live demo/i);
+  assert.match(html, /served by GitHub Pages/i);
   assert.match(html, /<script type="module" src="\.\/app\.js"><\/script>/);
   assert.match(html, /\.\/samples\/clean-vaccine\.csv/);
   assert.match(html, /simulated demo data/i);
